@@ -105,7 +105,7 @@ launch_date_dict <- tibble::tribble(
 )
 
 # --- LOAD SAGE V2 CALIBRATION DATA ---
-calib_csv_path <- file.path(dir_data_root, "Sage_v2_outputs/Sage_v2DMQC_2Nov2026_jm.csv")
+calib_csv_path <- file.path(dir_data_root, "Sage_v2_outputs/Sage_v2DMQC_2Dec2026_jm.csv")
 
 if (file.exists(calib_csv_path)) {
   calib_df <- read.csv(calib_csv_path, stringsAsFactors = FALSE) %>%
