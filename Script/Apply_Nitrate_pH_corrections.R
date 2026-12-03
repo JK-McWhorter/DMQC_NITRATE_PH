@@ -1,7 +1,7 @@
 ### BGC-Argo NITRATE & pH Corrections DMQC Pipeline
 ### Integrated DMQC processing using SAGE v2 per-cycle parameters
 ### Dataset: Sage_v2DMQC_2Dec2026_jm.csv
-### Updated: Compliant with BGC-Argo Nitrate & pH Cookbooks and Maurer et al. (2021)
+### Updated: Fully compliant with BGC-Argo Nitrate & pH Cookbooks and Maurer et al. (2021)
 
 # =========================================================================
 # 1. ENVIRONMENT CLEANUP & PACKAGE INITIALIZATION
@@ -292,6 +292,9 @@ for (woko in float_ids) {
     pres_qc_str <- if (is.matrix(pres_qc_raw)) apply(pres_qc_raw, 2, function(x) paste(x, collapse = "")) else paste(pres_qc_raw, collapse = "")
     pres_qc <- as.numeric(unlist(strsplit(pres_qc_str[1], "")))[1:length(pres)]
     
+    # Detect non-monotonic / inverted pressure levels before sorting
+    pres_inversion <- c(FALSE, diff(pres) < 0)
+    
     temp <- rep(NaN, length(pres)); temp_qc <- rep(NA, length(pres))
     sal  <- rep(NaN, length(pres)); sal_qc  <- rep(NA, length(pres))
     sal_adj_qc <- rep(NA, length(pres))
@@ -346,7 +349,7 @@ for (woko in float_ids) {
     }
     
     data_sub <- data.frame(
-      PRES = as.numeric(pres), PRES_QC = pres_qc,
+      PRES = as.numeric(pres), PRES_QC = pres_qc, PRES_INVERSION = pres_inversion,
       TEMP = as.numeric(temp), TEMP_QC = temp_qc,
       PSAL = as.numeric(sal), PSAL_QC = sal_qc, PSAL_ADJUSTED_QC = sal_adj_qc,
       NITRATE = as.numeric(nitrate), NITRATE_QC = nitrate_qc,
@@ -410,6 +413,10 @@ for (woko in float_ids) {
         NaN
       ),
       
+      # R-mode baseline QC enforcement per Cookbooks (raw unadjusted = 3 unless missing = 9)
+      NITRATE_QC          = coalesce(NITRATE_QC, ifelse(is.na(NITRATE), 9, 3)),
+      PH_IN_SITU_TOTAL_QC = coalesce(PH_IN_SITU_TOTAL_QC, ifelse(is.na(PH_IN_SITU_TOTAL), 9, 3)),
+      
       # A-mode (Real-Time Adjusted): retain GDAC A-mode if present, otherwise populate from calculated
       NITRATE_ADJUSTED    = coalesce(NITRATE_ADJUSTED, NITRATE_CALCULATED_ADJ),
       NITRATE_ADJUSTED_QC = coalesce(NITRATE_ADJUSTED_QC, NITRATE_QC),
@@ -451,21 +458,59 @@ for (woko in float_ids) {
       df_cyc <- .x
       n_obs  <- nrow(df_cyc)
       
+      effective_psal_qc <- coalesce(as.numeric(df_cyc$PSAL_ADJUSTED_QC), as.numeric(df_cyc$PSAL_QC))
+      
       # -----------------------------------------------------------------------
-      # 1. NITRATE D-MODE QC (BGC-Argo Nitrate Cookbook)
+      # 1. NITRATE D-MODE QC (BGC-Argo Nitrate Cookbook & Maurer et al. 2021)
       # -----------------------------------------------------------------------
       nit_v <- df_cyc$NITRATE_FINAL
-      is_nit_adjusted <- any(!is.na(df_cyc$NITRATE_FINAL))
+      is_nit_adjusted <- any(!is.na(nit_v))
       
-      # Default QC = 1 (Good) for calibrated D-mode data; 4 if uncalibrated
+      # Default QC = 1 (Good) if D-mode calibrated; 4 if raw data exists but calibration failed
       qc_nitrate <- rep(ifelse(is_nit_adjusted, 1, 4), n_obs)
       
-      # Preserve existing bad/probably-bad flags from raw/adjusted input
+      # Preserve confirmed BAD flags (QC = 4) from input; DO NOT inherit R-mode default QC = 3
       in_nit_qc <- coalesce(as.numeric(df_cyc$NITRATE_ADJUSTED_QC), as.numeric(df_cyc$NITRATE_QC))
-      qc_nitrate[in_nit_qc %in% c(3, 4)] <- in_nit_qc[in_nit_qc %in% c(3, 4)]
+      qc_nitrate[in_nit_qc == 4] <- 4
       
-      # Global range test (BGC-Argo Nitrate Cookbook)
-      qc_nitrate[!is.na(nit_v) & (nit_v < -0.5 | nit_v > 60.0)] <- 4
+      # Global range test (BGC-Argo Nitrate Cookbook: < -2.0 or > 60.0 -> QC 4; -2.0 to -0.5 -> QC 3)
+      qc_nitrate[!is.na(nit_v) & (nit_v < -2.0 | nit_v > 60.0)] <- 4
+      qc_nitrate[!is.na(nit_v) & (nit_v >= -2.0 & nit_v < -0.5) & qc_nitrate < 3] <- 3
+      
+      # Stuck-value / constant profile test
+      valid_nit_vals <- nit_v[!is.na(nit_v)]
+      if (length(valid_nit_vals) >= 3 && sd(valid_nit_vals) == 0) {
+        qc_nitrate[!is.na(nit_v)] <- 4
+      }
+      
+      # 3-Point Interior Spike Test (Argo QC Test 9)
+      valid_nit_idx <- which(!is.na(nit_v) & qc_nitrate != 4)
+      if (length(valid_nit_idx) >= 3) {
+        ord_s <- valid_nit_idx[order(df_cyc$PRES[valid_nit_idx], decreasing = FALSE)]
+        v_sub <- nit_v[ord_s]
+        for (k in 2:(length(ord_s) - 1)) {
+          spike_val <- abs(v_sub[k] - (v_sub[k + 1] + v_sub[k - 1]) / 2) - abs((v_sub[k + 1] - v_sub[k - 1]) / 2)
+          if (!is.na(spike_val) && spike_val > 3.0) {
+            qc_nitrate[ord_s[k]] <- 4
+          }
+        }
+      }
+      
+      # Vertical Gradient / Step Test (Argo QC Test 10)
+      valid_nit_idx <- which(!is.na(nit_v) & qc_nitrate != 4)
+      if (length(valid_nit_idx) >= 2) {
+        ord_s <- valid_nit_idx[order(df_cyc$PRES[valid_nit_idx], decreasing = FALSE)]
+        v_sub <- nit_v[ord_s]
+        p_sub <- df_cyc$PRES[ord_s]
+        for (k in 2:length(ord_s)) {
+          dp <- abs(p_sub[k] - p_sub[k - 1])
+          dv <- abs(v_sub[k] - v_sub[k - 1])
+          grad_thresh <- ifelse(p_sub[k] < 500, 15.0, 5.0)
+          if (dp <= 50 && dv > grad_thresh) {
+            qc_nitrate[ord_s[k]] <- 4
+          }
+        }
+      }
       
       # Deepest-point sensor stabilization ("deep hook") check (Maurer et al. 2021)
       valid_nit_idx <- which(!is.na(nit_v) & qc_nitrate != 4)
@@ -474,22 +519,22 @@ for (woko in float_ids) {
         max_idx <- ord_p[1]
         sec_idx <- ord_p[2]
         dp      <- abs(df_cyc$PRES[max_idx] - df_cyc$PRES[sec_idx])
-        if (dp <= 50 && abs(nit_v[max_idx] - nit_v[sec_idx]) > 2.0) {
+        if (dp <= 50 && abs(nit_v[max_idx] - nit_v[sec_idx]) > 2.0 && qc_nitrate[max_idx] < 3) {
           qc_nitrate[max_idx] <- 3
         }
       }
       
-      # Ancillary P, T, S dependency checks
+      # Ancillary P, T, S & Pressure Inversion dependency checks
       if ("TEMP_QC" %in% names(df_cyc)) {
         qc_nitrate[df_cyc$TEMP_QC %in% c("4", 4)] <- 4
         qc_nitrate[df_cyc$TEMP_QC %in% c("3", 3) & qc_nitrate < 3] <- 3
       }
-      effective_psal_qc <- coalesce(as.numeric(df_cyc$PSAL_ADJUSTED_QC), as.numeric(df_cyc$PSAL_QC))
       qc_nitrate[effective_psal_qc == 4] <- 4
       qc_nitrate[effective_psal_qc == 3 & qc_nitrate < 3] <- 3
+      qc_nitrate[df_cyc$PRES_QC %in% c("4", 4) | df_cyc$PRES_INVERSION] <- 4
       
-      qc_nitrate[df_cyc$PRES_QC %in% c("4", 4)] <- 4
-      qc_nitrate[is.na(nit_v)] <- 9
+      # QC = 9 ONLY when raw measurement itself is missing; keep QC = 4 if raw existed but adjustment failed
+      qc_nitrate[is.na(df_cyc$NITRATE) & is.na(nit_v)] <- 9
       qc_nitrate[df_cyc$PRES_QC %in% c("9", 9)] <- 9
       df_cyc$NITRATE_FINAL_QC <- qc_nitrate
       
@@ -497,40 +542,81 @@ for (woko in float_ids) {
       # 2. pH D-MODE QC (BGC-Argo pH Cookbook & Maurer et al. 2021)
       # -----------------------------------------------------------------------
       ph_v <- df_cyc$PH_FINAL
-      is_ph_adjusted <- any(!is.na(df_cyc$PH_FINAL))
+      is_ph_adjusted <- any(!is.na(ph_v))
       
-      # Default QC = 1 (Good) when D-mode calibrated per Maurer et al. (2021)
+      # Default QC = 1 (Good) if D-mode calibrated; 4 if raw data exists but calibration failed
       qc_ph <- rep(ifelse(is_ph_adjusted, 1, 4), n_obs)
       
-      # Preserve existing bad/probably-bad flags from raw/adjusted input
+      # Preserve confirmed BAD flags (QC = 4) from input; DO NOT inherit R-mode default QC = 3
       in_ph_qc <- coalesce(as.numeric(df_cyc$PH_IN_SITU_TOTAL_ADJUSTED_QC), as.numeric(df_cyc$PH_IN_SITU_TOTAL_QC))
-      qc_ph[in_ph_qc %in% c(3, 4)] <- in_ph_qc[in_ph_qc %in% c(3, 4)]
+      qc_ph[in_ph_qc == 4] <- 4
       
-      # Global range test (BGC-Argo pH Cookbook: 7.0 to 8.8 total scale)
+      # Global range test (BGC-Argo pH Cookbook Test 6: 7.0 to 8.8 -> QC 4; 7.3 to 8.5 soft review -> QC 3)
       qc_ph[!is.na(ph_v) & (ph_v < 7.0 | ph_v > 8.8)] <- 4
+      qc_ph[!is.na(ph_v) & (ph_v < 7.3 | ph_v > 8.5) & qc_ph < 3] <- 3
       
-      # Deepest-point sensor stabilization ("deep hook") check (Maurer et al. 2021)
+      # Stuck-value / constant profile test
+      valid_ph_vals <- ph_v[!is.na(ph_v)]
+      if (length(valid_ph_vals) >= 3 && sd(valid_ph_vals) == 0) {
+        qc_ph[!is.na(ph_v)] <- 4
+      }
+      
+      # Depth-Stratified 3-Point Interior Spike Test (BGC-Argo pH Cookbook Test 9)
+      # Upper ocean (< 500 dbar): threshold = 0.04; Deep ocean (>= 500 dbar): threshold = 0.02
+      valid_ph_idx <- which(!is.na(ph_v) & qc_ph != 4)
+      if (length(valid_ph_idx) >= 3) {
+        ord_s <- valid_ph_idx[order(df_cyc$PRES[valid_ph_idx], decreasing = FALSE)]
+        v_sub <- ph_v[ord_s]
+        p_sub <- df_cyc$PRES[ord_s]
+        for (k in 2:(length(ord_s) - 1)) {
+          spike_val <- abs(v_sub[k] - (v_sub[k + 1] + v_sub[k - 1]) / 2) - abs((v_sub[k + 1] - v_sub[k - 1]) / 2)
+          spike_thresh <- ifelse(p_sub[k] < 500, 0.04, 0.02)
+          if (!is.na(spike_val) && spike_val > spike_thresh) {
+            qc_ph[ord_s[k]] <- 4
+          }
+        }
+      }
+      
+      # Vertical Gradient / Step Test (Argo QC Test 10 for pH)
+      valid_ph_idx <- which(!is.na(ph_v) & qc_ph != 4)
+      if (length(valid_ph_idx) >= 2) {
+        ord_s <- valid_ph_idx[order(df_cyc$PRES[valid_ph_idx], decreasing = FALSE)]
+        v_sub <- ph_v[ord_s]
+        p_sub <- df_cyc$PRES[ord_s]
+        for (k in 2:length(ord_s)) {
+          dp <- abs(p_sub[k] - p_sub[k - 1])
+          dv <- abs(v_sub[k] - v_sub[k - 1])
+          grad_thresh <- ifelse(p_sub[k] < 500, 0.25, 0.10)
+          if (dp <= 50 && dv > grad_thresh) {
+            qc_ph[ord_s[k]] <- 4
+          }
+        }
+      }
+      
+      # Deepest-point ISFET stabilization ("deep hook") check (Maurer et al. 2021)
       valid_ph_idx <- which(!is.na(ph_v) & qc_ph != 4)
       if (length(valid_ph_idx) >= 2) {
         ord_p   <- valid_ph_idx[order(df_cyc$PRES[valid_ph_idx], decreasing = TRUE)]
         max_idx <- ord_p[1]
         sec_idx <- ord_p[2]
         dp      <- abs(df_cyc$PRES[max_idx] - df_cyc$PRES[sec_idx])
-        if (dp <= 50 && abs(ph_v[max_idx] - ph_v[sec_idx]) > 0.05) {
+        hook_thresh <- ifelse(df_cyc$PRES[max_idx] >= 1000, 0.02, 0.05)
+        if (dp <= 50 && abs(ph_v[max_idx] - ph_v[sec_idx]) > hook_thresh && qc_ph[max_idx] < 3) {
           qc_ph[max_idx] <- 3
         }
       }
       
-      # Ancillary P, T, S dependency checks
+      # Ancillary P, T, S & Pressure Inversion dependency propagation
       if ("TEMP_QC" %in% names(df_cyc)) {
         qc_ph[df_cyc$TEMP_QC %in% c("4", 4)] <- 4
         qc_ph[df_cyc$TEMP_QC %in% c("3", 3) & qc_ph < 3] <- 3
       }
       qc_ph[effective_psal_qc == 4] <- 4
       qc_ph[effective_psal_qc == 3 & qc_ph < 3] <- 3
+      qc_ph[df_cyc$PRES_QC %in% c("4", 4) | df_cyc$PRES_INVERSION] <- 4
       
-      qc_ph[df_cyc$PRES_QC %in% c("4", 4)] <- 4
-      qc_ph[is.na(ph_v)] <- 9
+      # QC = 9 ONLY when raw measurement itself is missing; keep QC = 4 if raw existed but adjustment failed
+      qc_ph[is.na(df_cyc$PH_IN_SITU_TOTAL) & is.na(ph_v)] <- 9
       qc_ph[df_cyc$PRES_QC %in% c("9", 9)] <- 9
       df_cyc$PH_FINAL_QC <- qc_ph
       
@@ -538,11 +624,20 @@ for (woko in float_ids) {
     }) %>%
     ungroup() %>%
     mutate(
+      # Manual DMQC visual-inspection overrides: flag bad pH cycles as QC = 4
+      PH_FINAL_QC = case_when(
+        float_ids == 6999992 & CYCLE_NUMBER %in% 11:21 & PH_FINAL_QC != 9 ~ 4,
+        float_ids == 7901009 & CYCLE_NUMBER >= 73      & PH_FINAL_QC != 9 ~ 4,
+        float_ids == 4903904 & CYCLE_NUMBER >= 25      & PH_FINAL_QC != 9 ~ 4,
+        float_ids == 4903622                           & PH_FINAL_QC != 9 ~ 4,
+        TRUE ~ PH_FINAL_QC
+      ),
+      
       # BGC-Argo Cookbook: populate *_ADJUSTED_ERROR for all non-missing points (QC 1, 2, 3, 4)
       NITRATE_ADJUSTED_ERROR          = ifelse(NITRATE_FINAL_QC != 9 & !is.na(NITRATE_FINAL), 0.50, NaN),
       PH_IN_SITU_TOTAL_ADJUSTED_ERROR = ifelse(PH_FINAL_QC != 9 & !is.na(PH_FINAL), 0.007, NaN)
     ) %>%
-    select(-c(NITRATE_FINAL_RAW, PH_FINAL_RAW, pres_missing_or_bad, has_nit_calib, has_ph_calib, PSAL_ADJUSTED_QC))
+    select(-c(NITRATE_FINAL_RAW, PH_FINAL_RAW, pres_missing_or_bad, has_nit_calib, has_ph_calib, PSAL_ADJUSTED_QC, PRES_INVERSION))
   
   # Bottle samples
   df_nit_bottle_master <- Bottle_Vali %>%
