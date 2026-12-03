@@ -1,8 +1,7 @@
 ### BGC-Argo NITRATE & pH Corrections DMQC Pipeline
 ### Integrated DMQC processing using SAGE v2 per-cycle parameters
-### Dataset: Sage_v2DMQC_14Oct2026_jm.csv
-### Updated: Distinct mapping for A-mode (ADJUSTED) and D-mode (FINAL)
-### Updated: November 2026
+### Dataset: Sage_v2DMQC_2Dec2026_jm.csv
+### Updated: Compliant with BGC-Argo Nitrate & pH Cookbooks and Maurer et al. (2021)
 
 # =========================================================================
 # 1. ENVIRONMENT CLEANUP & PACKAGE INITIALIZATION
@@ -206,7 +205,7 @@ for (woko in float_ids) {
   
   dir_nitrate_plots <- file.path(dir_float_plots, "NITRATE")
   dir_ph_plots      <- file.path(dir_float_plots, "PH")
-  dir_qc_summary   <- file.path(dir_float_plots, "QC_SUMMARIES")
+  dir_qc_summary    <- file.path(dir_float_plots, "QC_SUMMARIES")
   
   for (p_dir in c(dir_nitrate_plots, dir_ph_plots, dir_qc_summary)) {
     if (!dir.exists(p_dir)) dir.create(p_dir, recursive = TRUE)
@@ -295,6 +294,7 @@ for (woko in float_ids) {
     
     temp <- rep(NaN, length(pres)); temp_qc <- rep(NA, length(pres))
     sal  <- rep(NaN, length(pres)); sal_qc  <- rep(NA, length(pres))
+    sal_adj_qc <- rep(NA, length(pres))
     
     if ("TEMP" %in% names(profile_physic$var)) {
       temp <- as.vector(ncvar_get(profile_physic, "TEMP"))
@@ -308,6 +308,11 @@ for (woko in float_ids) {
       sal_qc_raw <- ncvar_get(profile_physic, "PSAL_QC")
       sal_qc_str <- if (is.matrix(sal_qc_raw)) apply(sal_qc_raw, 2, function(x) paste(x, collapse = ""))[1] else paste(sal_qc_raw, collapse = "")
       sal_qc <- as.numeric(unlist(strsplit(sal_qc_str, "")))[1:length(pres)]
+    }
+    if ("PSAL_ADJUSTED_QC" %in% names(profile_physic$var)) {
+      sal_adj_qc_raw <- ncvar_get(profile_physic, "PSAL_ADJUSTED_QC")
+      sal_adj_qc_str <- if (is.matrix(sal_adj_qc_raw)) apply(sal_adj_qc_raw, 2, function(x) paste(x, collapse = ""))[1] else paste(sal_adj_qc_raw, collapse = "")
+      sal_adj_qc <- as.numeric(unlist(strsplit(sal_adj_qc_str, "")))[1:length(pres)]
     }
     
     nitrate <- rep(NaN, length(pres)); nitrate_adj <- rep(NaN, length(pres))
@@ -343,7 +348,7 @@ for (woko in float_ids) {
     data_sub <- data.frame(
       PRES = as.numeric(pres), PRES_QC = pres_qc,
       TEMP = as.numeric(temp), TEMP_QC = temp_qc,
-      PSAL = as.numeric(sal), PSAL_QC = sal_qc,
+      PSAL = as.numeric(sal), PSAL_QC = sal_qc, PSAL_ADJUSTED_QC = sal_adj_qc,
       NITRATE = as.numeric(nitrate), NITRATE_QC = nitrate_qc,
       NITRATE_ADJUSTED = as.numeric(nitrate_adj), NITRATE_ADJUSTED_QC = nitrate_adj_qc,
       PH_IN_SITU_TOTAL = as.numeric(ph), PH_IN_SITU_TOTAL_QC = ph_qc,
@@ -373,7 +378,7 @@ for (woko in float_ids) {
     next
   }
   
-  # --- STEP 2: SAGE V2 CALIBRATION & DMQC EVALUATION ---
+  # --- STEP 2: SAGE V2 CALIBRATION & DMQC EVALUATION (MAURER ET AL. 2021 COMPLIANT) ---
   df_all <- float_data %>%
     mutate(
       float_ids     = as.numeric(float_num),
@@ -384,30 +389,39 @@ for (woko in float_ids) {
     left_join(calib_df, by = c("float_ids", "CYCLE_NUMBER")) %>%
     convert_fill_to_nan()
   
-  delta_days <- as.numeric(difftime(df_all$DATE_TIME, df_all$launch_date, units = "days"))
+  # Elapsed time in years since deployment
+  delta_years <- as.numeric(difftime(df_all$DATE_TIME, df_all$launch_date, units = "days")) / 365.25
   
   df_all <- df_all %>%
     mutate(
-      nitrate_gain_eff = coalesce(nitrate_gain, 1) * (1 + (coalesce(nitrate_drift, 0) / 100) * (delta_days / 365.25)),
-      ph_gain_eff      = coalesce(ph_gain, 1) * (1 + (coalesce(ph_drift, 0) / 100) * (delta_days / 365.25)),
+      has_nit_calib = !is.na(nitrate_gain) | !is.na(nitrate_offset) | !is.na(nitrate_drift),
+      has_ph_calib  = !is.na(ph_gain)      | !is.na(ph_offset)      | !is.na(ph_drift),
       
-      # Argo formula: ADJUSTED = (RAW * GAIN) + OFFSET
-      NITRATE_CALCULATED_ADJ = ifelse(!is.na(NITRATE), (NITRATE * nitrate_gain_eff) + coalesce(nitrate_offset, 0), NaN),
-      PH_CALCULATED_ADJ      = ifelse(!is.na(PH_IN_SITU_TOTAL), (PH_IN_SITU_TOTAL * ph_gain_eff) + coalesce(ph_offset, 0), NaN),
+      # BGC-Argo Cookbook & Maurer et al. (2021) Eq. 1 & 2:
+      # X_ADJUSTED = (GAIN * X_RAW) + OFFSET + (DRIFT * delta_years)
+      NITRATE_CALCULATED_ADJ = ifelse(
+        !is.na(NITRATE) & has_nit_calib,
+        (coalesce(nitrate_gain, 1) * NITRATE) + coalesce(nitrate_offset, 0) + (coalesce(nitrate_drift, 0) * delta_years),
+        NaN
+      ),
+      PH_CALCULATED_ADJ = ifelse(
+        !is.na(PH_IN_SITU_TOTAL) & has_ph_calib,
+        (coalesce(ph_gain, 1) * PH_IN_SITU_TOTAL) + coalesce(ph_offset, 0) + (coalesce(ph_drift, 0) * delta_years),
+        NaN
+      ),
       
-      # Distinct A-mode parameter assignments:
-      # If raw NetCDF lacked an adjusted profile, populate it with calculated adjusted data so A-mode is complete across cycles
-      NITRATE_ADJUSTED = coalesce(NITRATE_ADJUSTED, NITRATE_CALCULATED_ADJ),
-      NITRATE_ADJUSTED_QC = coalesce(NITRATE_ADJUSTED_QC, NITRATE_QC, 1),
+      # A-mode (Real-Time Adjusted): retain GDAC A-mode if present, otherwise populate from calculated
+      NITRATE_ADJUSTED    = coalesce(NITRATE_ADJUSTED, NITRATE_CALCULATED_ADJ),
+      NITRATE_ADJUSTED_QC = coalesce(NITRATE_ADJUSTED_QC, NITRATE_QC),
       
-      PH_IN_SITU_TOTAL_ADJUSTED = coalesce(PH_IN_SITU_TOTAL_ADJUSTED, PH_CALCULATED_ADJ),
-      PH_IN_SITU_TOTAL_ADJUSTED_QC = coalesce(PH_IN_SITU_TOTAL_ADJUSTED_QC, PH_IN_SITU_TOTAL_QC, 2),
+      PH_IN_SITU_TOTAL_ADJUSTED    = coalesce(PH_IN_SITU_TOTAL_ADJUSTED, PH_CALCULATED_ADJ),
+      PH_IN_SITU_TOTAL_ADJUSTED_QC = coalesce(PH_IN_SITU_TOTAL_ADJUSTED_QC, PH_IN_SITU_TOTAL_QC),
       
-      # Distinct D-mode parameter assignments (Final scientific DMQC data)
-      NITRATE_FINAL_RAW = coalesce(NITRATE_CALCULATED_ADJ, NITRATE_ADJUSTED, NITRATE),
-      PH_FINAL_RAW      = coalesce(PH_CALCULATED_ADJ, PH_IN_SITU_TOTAL_ADJUSTED, PH_IN_SITU_TOTAL),
+      # D-mode (Delayed-Mode Final): NEVER fall back to unadjusted raw data
+      NITRATE_FINAL_RAW = coalesce(NITRATE_CALCULATED_ADJ, NITRATE_ADJUSTED),
+      PH_FINAL_RAW      = coalesce(PH_CALCULATED_ADJ, PH_IN_SITU_TOTAL_ADJUSTED),
       
-      pres_missing_or_bad = is.na(PRES) | PRES_QC %in% c("9", 9),
+      pres_missing_or_bad = is.na(PRES) | PRES_QC %in% c("4", "9", 4, 9),
       
       NITRATE_FINAL = ifelse(pres_missing_or_bad, NaN, NITRATE_FINAL_RAW),
       PH_FINAL      = ifelse(pres_missing_or_bad, NaN, PH_FINAL_RAW)
@@ -437,51 +451,85 @@ for (woko in float_ids) {
       df_cyc <- .x
       n_obs  <- nrow(df_cyc)
       
-      # 1. Nitrate QC
+      # -----------------------------------------------------------------------
+      # 1. NITRATE D-MODE QC (BGC-Argo Nitrate Cookbook)
+      # -----------------------------------------------------------------------
       nit_v <- df_cyc$NITRATE_FINAL
-      is_nit_adjusted <- any(!is.na(df_cyc$NITRATE_CALCULATED_ADJ) | !is.na(df_cyc$NITRATE_ADJUSTED))
-      qc_nitrate <- rep(ifelse(is_nit_adjusted, 1, 3), n_obs)
+      is_nit_adjusted <- any(!is.na(df_cyc$NITRATE_FINAL))
       
+      # Default QC = 1 (Good) for calibrated D-mode data; 4 if uncalibrated
+      qc_nitrate <- rep(ifelse(is_nit_adjusted, 1, 4), n_obs)
+      
+      # Preserve existing bad/probably-bad flags from raw/adjusted input
+      in_nit_qc <- coalesce(as.numeric(df_cyc$NITRATE_ADJUSTED_QC), as.numeric(df_cyc$NITRATE_QC))
+      qc_nitrate[in_nit_qc %in% c(3, 4)] <- in_nit_qc[in_nit_qc %in% c(3, 4)]
+      
+      # Global range test (BGC-Argo Nitrate Cookbook)
       qc_nitrate[!is.na(nit_v) & (nit_v < -0.5 | nit_v > 60.0)] <- 4
       
-      valid_nit_idx <- which(!is.na(nit_v))
+      # Deepest-point sensor stabilization ("deep hook") check (Maurer et al. 2021)
+      valid_nit_idx <- which(!is.na(nit_v) & qc_nitrate != 4)
       if (length(valid_nit_idx) >= 2) {
-        max_idx <- valid_nit_idx[which.max(df_cyc$PRES[valid_nit_idx])]
-        sec_idx <- valid_nit_idx[order(df_cyc$PRES[valid_nit_idx], decreasing = TRUE)[2]]
-        if (abs(nit_v[max_idx] - nit_v[sec_idx]) > 2.0) {
+        ord_p   <- valid_nit_idx[order(df_cyc$PRES[valid_nit_idx], decreasing = TRUE)]
+        max_idx <- ord_p[1]
+        sec_idx <- ord_p[2]
+        dp      <- abs(df_cyc$PRES[max_idx] - df_cyc$PRES[sec_idx])
+        if (dp <= 50 && abs(nit_v[max_idx] - nit_v[sec_idx]) > 2.0) {
           qc_nitrate[max_idx] <- 3
         }
       }
       
-      if ("TEMP_QC" %in% names(df_cyc)) qc_nitrate[df_cyc$TEMP_QC %in% c("4", 4)] <- 4
-      if ("PSAL_QC" %in% names(df_cyc)) qc_nitrate[df_cyc$PSAL_QC %in% c("4", 4)] <- 4
+      # Ancillary P, T, S dependency checks
+      if ("TEMP_QC" %in% names(df_cyc)) {
+        qc_nitrate[df_cyc$TEMP_QC %in% c("4", 4)] <- 4
+        qc_nitrate[df_cyc$TEMP_QC %in% c("3", 3) & qc_nitrate < 3] <- 3
+      }
+      effective_psal_qc <- coalesce(as.numeric(df_cyc$PSAL_ADJUSTED_QC), as.numeric(df_cyc$PSAL_QC))
+      qc_nitrate[effective_psal_qc == 4] <- 4
+      qc_nitrate[effective_psal_qc == 3 & qc_nitrate < 3] <- 3
+      
       qc_nitrate[df_cyc$PRES_QC %in% c("4", 4)] <- 4
       qc_nitrate[is.na(nit_v)] <- 9
       qc_nitrate[df_cyc$PRES_QC %in% c("9", 9)] <- 9
       df_cyc$NITRATE_FINAL_QC <- qc_nitrate
       
-      # 2. pH QC
+      # -----------------------------------------------------------------------
+      # 2. pH D-MODE QC (BGC-Argo pH Cookbook & Maurer et al. 2021)
+      # -----------------------------------------------------------------------
       ph_v <- df_cyc$PH_FINAL
-      is_ph_adjusted <- any(!is.na(df_cyc$PH_CALCULATED_ADJ) | !is.na(df_cyc$PH_IN_SITU_TOTAL_ADJUSTED))
-      qc_ph <- rep(ifelse(is_ph_adjusted, 2, 3), n_obs)
+      is_ph_adjusted <- any(!is.na(df_cyc$PH_FINAL))
       
+      # Default QC = 1 (Good) when D-mode calibrated per Maurer et al. (2021)
+      qc_ph <- rep(ifelse(is_ph_adjusted, 1, 4), n_obs)
+      
+      # Preserve existing bad/probably-bad flags from raw/adjusted input
+      in_ph_qc <- coalesce(as.numeric(df_cyc$PH_IN_SITU_TOTAL_ADJUSTED_QC), as.numeric(df_cyc$PH_IN_SITU_TOTAL_QC))
+      qc_ph[in_ph_qc %in% c(3, 4)] <- in_ph_qc[in_ph_qc %in% c(3, 4)]
+      
+      # Global range test (BGC-Argo pH Cookbook: 7.0 to 8.8 total scale)
       qc_ph[!is.na(ph_v) & (ph_v < 7.0 | ph_v > 8.8)] <- 4
       
-      valid_ph_idx <- which(!is.na(ph_v))
+      # Deepest-point sensor stabilization ("deep hook") check (Maurer et al. 2021)
+      valid_ph_idx <- which(!is.na(ph_v) & qc_ph != 4)
       if (length(valid_ph_idx) >= 2) {
-        max_idx <- valid_ph_idx[which.max(df_cyc$PRES[valid_ph_idx])]
-        sec_idx <- valid_ph_idx[order(df_cyc$PRES[valid_ph_idx], decreasing = TRUE)[2]]
-        if (abs(ph_v[max_idx] - ph_v[sec_idx]) > 0.05) {
+        ord_p   <- valid_ph_idx[order(df_cyc$PRES[valid_ph_idx], decreasing = TRUE)]
+        max_idx <- ord_p[1]
+        sec_idx <- ord_p[2]
+        dp      <- abs(df_cyc$PRES[max_idx] - df_cyc$PRES[sec_idx])
+        if (dp <= 50 && abs(ph_v[max_idx] - ph_v[sec_idx]) > 0.05) {
           qc_ph[max_idx] <- 3
         }
       }
       
-      if ("TEMP_QC" %in% names(df_cyc)) qc_ph[df_cyc$TEMP_QC %in% c("4", 4)] <- 4
-      qc_ph[df_cyc$PRES_QC %in% c("4", 4)] <- 4
-      if ("PSAL_QC" %in% names(df_cyc)) {
-        psal_bad_idx <- df_cyc$PSAL_QC %in% c("4", 4)
-        qc_ph[psal_bad_idx & qc_ph != 4] <- 3
+      # Ancillary P, T, S dependency checks
+      if ("TEMP_QC" %in% names(df_cyc)) {
+        qc_ph[df_cyc$TEMP_QC %in% c("4", 4)] <- 4
+        qc_ph[df_cyc$TEMP_QC %in% c("3", 3) & qc_ph < 3] <- 3
       }
+      qc_ph[effective_psal_qc == 4] <- 4
+      qc_ph[effective_psal_qc == 3 & qc_ph < 3] <- 3
+      
+      qc_ph[df_cyc$PRES_QC %in% c("4", 4)] <- 4
       qc_ph[is.na(ph_v)] <- 9
       qc_ph[df_cyc$PRES_QC %in% c("9", 9)] <- 9
       df_cyc$PH_FINAL_QC <- qc_ph
@@ -490,10 +538,11 @@ for (woko in float_ids) {
     }) %>%
     ungroup() %>%
     mutate(
-      NITRATE_ADJUSTED_ERROR          = ifelse(NITRATE_FINAL_QC %in% c(1, 2, 3), 1.00, NaN),
-      PH_IN_SITU_TOTAL_ADJUSTED_ERROR = ifelse(PH_FINAL_QC %in% c(1, 2, 3), 0.007, NaN)
+      # BGC-Argo Cookbook: populate *_ADJUSTED_ERROR for all non-missing points (QC 1, 2, 3, 4)
+      NITRATE_ADJUSTED_ERROR          = ifelse(NITRATE_FINAL_QC != 9 & !is.na(NITRATE_FINAL), 0.50, NaN),
+      PH_IN_SITU_TOTAL_ADJUSTED_ERROR = ifelse(PH_FINAL_QC != 9 & !is.na(PH_FINAL), 0.007, NaN)
     ) %>%
-    select(-c(NITRATE_FINAL_RAW, PH_FINAL_RAW, pres_missing_or_bad))
+    select(-c(NITRATE_FINAL_RAW, PH_FINAL_RAW, pres_missing_or_bad, has_nit_calib, has_ph_calib, PSAL_ADJUSTED_QC))
   
   # Bottle samples
   df_nit_bottle_master <- Bottle_Vali %>%
@@ -508,8 +557,6 @@ for (woko in float_ids) {
   
   # ==============================================================================
   # STEP 3: RENDER PER-CYCLE PLOTS (R-mode, A-mode, D-mode & Bottle)
-  # - A-mode explicitly plots NITRATE_ADJUSTED and PH_IN_SITU_TOTAL_ADJUSTED
-  # - D-mode explicitly plots NITRATE_FINAL and PH_FINAL
   # ==============================================================================
   all_cycles <- sort(unique(df_all$CYCLE_NUMBER[!is.na(df_all$CYCLE_NUMBER)]))
   message(sprintf("Rendering profile plots for WMO %s across %d cycles...", active_wmo, length(all_cycles)))
@@ -543,8 +590,6 @@ for (woko in float_ids) {
     has_nit_bottle <- (cyc == 1) && (nrow(df_nit_bottle_master) > 0)
     df_nit_combined <- if (has_nit_bottle) bind_rows(df_nit_cycle_clean, df_nit_bottle_master) else df_nit_cycle_clean
     
-    # Layer order: D-mode plotted first, A-mode plotted on top, R-mode, Bottle last
-    # Ensures A-mode dashed line is fully visible even if D-mode has identical values
     df_nit_combined <- df_nit_combined %>% 
       arrange(factor(Mode, levels = c("D-mode", "A-mode", "R-mode", "Bottle")), PRES)
     
@@ -622,7 +667,6 @@ for (woko in float_ids) {
     has_ph_bottle <- (cyc == 1) && (nrow(df_ph_bottle_master) > 0)
     df_ph_combined <- if (has_ph_bottle) bind_rows(df_ph_cycle_clean, df_ph_bottle_master) else df_ph_cycle_clean
     
-    # Layer order: D-mode plotted first, A-mode plotted on top, R-mode, Bottle last
     df_ph_combined <- df_ph_combined %>% 
       arrange(factor(Mode, levels = c("D-mode", "A-mode", "R-mode", "Bottle")), PRES)
     
@@ -682,8 +726,6 @@ for (woko in float_ids) {
   
   # ==============================================================================
   # STEP 4: SECTION CONTOUR & QC SUMMARY PLOTS (ALL CYCLES)
-  # - A-mode plots NITRATE_ADJUSTED and PH_IN_SITU_TOTAL_ADJUSTED
-  # - D-mode plots NITRATE_FINAL and PH_FINAL
   # ==============================================================================
   df_summary_base <- df_all %>% 
     filter(!is.na(PRES)) %>%
