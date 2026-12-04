@@ -39,16 +39,16 @@ FLOAT_TYPES = {
     2904010: "aoml_apex",
     2904011: "aoml_apex",
     # 4903624 excluded from analysis
-    4903625: "aoml_apex",
+    #4903625: "aoml_apex",
     4903904: "aoml_navis",
     6999992: "aoml_navis",
-    7902327: "aoml_navis",
-    3902693: "aoml_apex",
-    1902800: "aoml_apex",
+    #7902327: "aoml_navis",
+    #3902693: "aoml_apex",
+    #1902800: "aoml_apex",
     7901009: "aoml_navis",
-    4903910: "aoml_apex",
-    4903911: "aoml_apex",
-    5907206: "aoml_apex",
+    #4903910: "aoml_apex",
+    #4903911: "aoml_apex",
+    #5907206: "aoml_apex",
 }
 
 WMO_FLOAT_IDS = list(FLOAT_TYPES.keys())
@@ -119,7 +119,7 @@ MISSING_VAL = 99999.0
 
 CSV_COL_MAP = {
     "NITRATE": ["NITRATE_FINAL", "NITRATE_ADJUSTED"],
-    "PH_IN_SITU_TOTAL": ["PH_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED"],
+    "PH_IN_SITU_TOTAL": ["PH_FINAL", "PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED"],
 }
 
 
@@ -339,7 +339,7 @@ def is_broken_ph_sensor_float(WMOfloatid, cycle_num):
         ((float_str == "6999992") and (11 <= cycle_num <= 21))
         or ((float_str == "7901009") and (cycle_num >= 73))
         or ((float_str == "4903904") and (cycle_num >= 25))
-        or (float_str == "4903622")
+        or ((float_str == "4903622") and (cycle_num >= 1))
     )
 
 
@@ -834,11 +834,19 @@ def get_pres_and_qc_for_profile(ds, iprof):
     return pres_vals, pres_qcs
 
 
-def match_csv_row_by_pres(cycle_df, nc_pres):
+def match_csv_row_by_pres(cycle_df, nc_pres, val_csv_col=None):
     if cycle_df.empty or is_missing_value(nc_pres):
         return None
 
-    csv_pres = pd.to_numeric(cycle_df["PRES"], errors="coerce").values
+    # Prefer rows where the target parameter column (e.g., PH_FINAL or NITRATE_FINAL) is not NaN/missing
+    search_df = cycle_df
+    if val_csv_col and val_csv_col in cycle_df.columns:
+        param_vals = pd.to_numeric(cycle_df[val_csv_col], errors="coerce")
+        valid_param_df = cycle_df[param_vals.notna() & (~param_vals.isin([-99999.0, 99999.0]))]
+        if not valid_param_df.empty:
+            search_df = valid_param_df
+
+    csv_pres = pd.to_numeric(search_df["PRES"], errors="coerce").values
     valid_mask = ~np.isnan(csv_pres)
     if not valid_mask.any():
         return None
@@ -856,7 +864,7 @@ def match_csv_row_by_pres(cycle_df, nc_pres):
         tol = 150.0
 
     if diffs[min_idx] <= tol:
-        return cycle_df.iloc[min_idx]
+        return search_df.iloc[min_idx]
     return None
 
 
@@ -889,9 +897,10 @@ def _write_param_from_csv(
     all active levels of <PARAM>. Enforces Argo GDAC & BGC QC Manual rules.
     """
     if iprof is None or adj_var_name not in ds.variables:
-        return
+        return 0
 
     ds.set_auto_mask(False)
+    written_count = 0
     try:
         n_levels = ds.dimensions["N_LEVELS"].size
         adj_qc_name = f"{adj_var_name}_QC"
@@ -904,46 +913,55 @@ def _write_param_from_csv(
         qc_arr = np.full((n_levels,), b" ", dtype="|S1")
         err_arr = np.full((n_levels,), np.float32(fill_val), dtype="float32") if adj_err_name in ds.variables else None
 
-        max_k = _get_param_active_max_level(ds, raw_candidates, iprof)
+        pres_vals, _ = get_pres_and_qc_for_profile(ds, iprof)
+        valid_pres_idx = np.where(~np.isnan(pres_vals))[0]
+        max_pres_k = int(valid_pres_idx[-1]) if len(valid_pres_idx) > 0 else -1
+        max_raw_k = _get_param_active_max_level(ds, raw_candidates, iprof)
+        max_k = max(max_raw_k, max_pres_k)
+
         if max_k < 0:
             adj_var[iprof, :] = adj_arr
             if adj_qc_name in ds.variables:
                 ds.variables[adj_qc_name][iprof, :] = qc_arr
             if err_arr is not None:
                 ds.variables[adj_err_name][iprof, :] = err_arr
-            return
-
-        pres_vals, _ = get_pres_and_qc_for_profile(ds, iprof)
+            return 0
 
         for i in range(max_k + 1):
             raw_val, raw_qc = _get_raw_val_and_qc(ds, raw_candidates, iprof, i)
+            nc_pres = pres_vals[i]
 
-            # Preserve blank padding only where raw <PARAM>_QC is blank
-            if raw_qc == " ":
+            # End-of-profile padding where both raw QC and pressure are missing
+            if raw_qc == " " and is_missing_value(nc_pres):
                 adj_arr[i] = np.float32(fill_val)
                 qc_arr[i] = b" "
                 if err_arr is not None:
                     err_arr[i] = np.float32(fill_val)
                 continue
 
-            # Only set _ADJUSTED_QC = '9' when raw <PARAM> itself is missing
-            if np.isnan(raw_val) or raw_qc.strip() in ["", "9"]:
+            if is_missing_value(nc_pres):
                 adj_arr[i] = np.float32(MISSING_VAL)
-                qc_arr[i] = b"9"
+                qc_arr[i] = b"9" if (np.isnan(raw_val) or raw_qc.strip() in ["", "9"]) else b"4"
                 if err_arr is not None:
                     err_arr[i] = np.float32(MISSING_VAL)
                 continue
 
-            nc_pres = pres_vals[i]
-            # Raw data IS present, so if PRES is missing or sensor is broken, mark bad ('4') — NEVER '9'
-            if is_missing_value(nc_pres) or is_broken:
-                adj_arr[i] = np.float32(MISSING_VAL)
-                qc_arr[i] = b"4"
+            if is_broken:
+                if np.isnan(raw_val) or raw_qc.strip() in ["", "9"]:
+                    adj_arr[i] = np.float32(MISSING_VAL)
+                    qc_arr[i] = b"9"
+                else:
+                    adj_arr[i] = np.float32(MISSING_VAL)
+                    qc_arr[i] = b"4"
                 if err_arr is not None:
                     err_arr[i] = np.float32(MISSING_VAL)
                 continue
 
-            matched_row = match_csv_row_by_pres(cycle_df, nc_pres) if (cycle_df is not None and not cycle_df.empty) else None
+            matched_row = (
+                match_csv_row_by_pres(cycle_df, nc_pres, val_csv_col=val_csv_col)
+                if (cycle_df is not None and not cycle_df.empty)
+                else None
+            )
 
             if matched_row is not None and val_csv_col is not None:
                 csv_val = matched_row.get(val_csv_col)
@@ -951,18 +969,19 @@ def _write_param_from_csv(
 
                 if csv_qc in ["4", "9"] or pd.isna(csv_val) or is_missing_value(csv_val):
                     adj_arr[i] = np.float32(MISSING_VAL)
-                    qc_arr[i] = b"4"
+                    qc_arr[i] = b"9" if (np.isnan(raw_val) or raw_qc.strip() in ["", "9"]) else b"4"
                     if err_arr is not None:
                         err_arr[i] = np.float32(MISSING_VAL)
                 else:
                     adj_arr[i] = np.float32(csv_val)
                     qc_arr[i] = csv_qc.encode("utf-8")
+                    written_count += 1
                     if err_arr is not None:
                         if err_csv_col and pd.notna(matched_row.get(err_csv_col)) and not is_missing_value(matched_row.get(err_csv_col)):
                             err_arr[i] = np.float32(matched_row.get(err_csv_col))
                         elif default_err is not None:
                             err_arr[i] = np.float32(default_err)
-            elif fallback_to_raw:
+            elif fallback_to_raw and not (np.isnan(raw_val) or raw_qc.strip() in ["", "9"]):
                 if raw_qc.strip() == "4":
                     adj_arr[i] = np.float32(MISSING_VAL)
                     qc_arr[i] = b"4"
@@ -971,12 +990,12 @@ def _write_param_from_csv(
                 else:
                     adj_arr[i] = np.float32(raw_val)
                     qc_arr[i] = raw_qc.strip().encode("utf-8")
+                    written_count += 1
                     if err_arr is not None and default_err is not None:
                         err_arr[i] = np.float32(default_err)
             else:
-                # Raw data exists while _ADJUSTED is missing (99999.0) -> BGC manual mandates QC = '4' (never '9')
                 adj_arr[i] = np.float32(MISSING_VAL)
-                qc_arr[i] = b"4"
+                qc_arr[i] = b"9" if (np.isnan(raw_val) or raw_qc.strip() in ["", "9"]) else b"4"
                 if err_arr is not None:
                     err_arr[i] = np.float32(MISSING_VAL)
 
@@ -988,6 +1007,7 @@ def _write_param_from_csv(
         ds.sync()
     finally:
         ds.set_auto_mask(True)
+    return written_count
 
 
 def write_scientific_calib_nitrate_ph(bgc_file, WMOfloatid, idx_profile, df_bio):
@@ -1093,6 +1113,10 @@ def write_NITRATE_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
     nit_qc_csv_col = next((c for c in ["NITRATE_FINAL_QC", "NITRATE_ADJUSTED_QC"] if c in df_bio.columns), None)
     nit_err_csv_col = "NITRATE_ADJUSTED_ERROR" if "NITRATE_ADJUSTED_ERROR" in df_bio.columns else None
 
+    if nit_csv_col is None:
+        print(f"[{WMOfloatid}] Warning: No NITRATE_FINAL column found in CSV. Columns: {list(df_bio.columns)}")
+        return
+
     for prof_nit in get_profiles_for_parameter(bgc_file, "NITRATE"):
         if get_param_data_mode(bgc_file, prof_nit, "NITRATE") not in ["D", "A"]:
             continue
@@ -1117,22 +1141,48 @@ def write_PH_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
     Populates PH_IN_SITU_TOTAL_ADJUSTED from PH_FINAL and PH_IN_SITU_TOTAL_ADJUSTED_QC from PH_FINAL_QC.
     """
     if "PH_IN_SITU_TOTAL_ADJUSTED" not in bgc_file.variables:
+        print(f"[{WMOfloatid}] Cycle {idx_profile:03d}: PH_IN_SITU_TOTAL_ADJUSTED not found in NetCDF variables.")
         return
 
     is_broken = is_broken_ph_sensor_float(WMOfloatid, idx_profile)
     cycle_df = df_bio.loc[df_bio["CYCLE_NUMBER"] == idx_profile]
-    ph_csv_col = next((c for c in ["PH_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED"] if c in df_bio.columns), None)
-    ph_qc_csv_col = next((c for c in ["PH_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_QC"] if c in df_bio.columns), None)
-    ph_err_csv_col = "PH_IN_SITU_TOTAL_ADJUSTED_ERROR" if "PH_IN_SITU_TOTAL_ADJUSTED_ERROR" in df_bio.columns else None
 
-    for prof_ph in get_profiles_for_parameter(bgc_file, "PH_IN_SITU_TOTAL"):
-        if get_param_data_mode(bgc_file, prof_ph, "PH_IN_SITU_TOTAL") not in ["D", "A"]:
+    ph_csv_col = next(
+        (c for c in ["PH_FINAL", "PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED"] if c in df_bio.columns),
+        None,
+    )
+    ph_qc_csv_col = next(
+        (c for c in ["PH_FINAL_QC", "PH_IN_SITU_TOTAL_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_QC"] if c in df_bio.columns),
+        None,
+    )
+    ph_err_csv_col = next(
+        (c for c in ["PH_IN_SITU_TOTAL_ADJUSTED_ERROR", "PH_FINAL_ERROR", "PH_ERROR"] if c in df_bio.columns),
+        None,
+    )
+
+    if ph_csv_col is None:
+        print(f"[{WMOfloatid}] Warning: No PH_FINAL column found in CSV. Columns: {list(df_bio.columns)}")
+        return
+
+    profs_ph = get_profiles_for_parameter(bgc_file, "PH_IN_SITU_TOTAL")
+    if not profs_ph:
+        print(f"[{WMOfloatid}] Cycle {idx_profile:03d}: No N_PROF profile found for PH_IN_SITU_TOTAL.")
+        return
+
+    for prof_ph in profs_ph:
+        mode = get_param_data_mode(bgc_file, prof_ph, "PH_IN_SITU_TOTAL")
+        if mode not in ["D", "A"]:
+            print(f"[{WMOfloatid}] Cycle {idx_profile:03d} (N_PROF={prof_ph}): Skipping PH write because mode={mode}.")
             continue
+
+        # Capture previous PH_IN_SITU_TOTAL_ADJUSTED values before replacing
+        old_arr = np.array(bgc_file.variables["PH_IN_SITU_TOTAL_ADJUSTED"][prof_ph, :], dtype="float32")
+        old_valid = old_arr[(~np.isnan(old_arr)) & (old_arr != MISSING_VAL) & (old_arr != 99999.0) & (old_arr != -99999.0)]
 
         _write_param_from_csv(
             ds=bgc_file,
             iprof=prof_ph,
-            raw_candidates=["PH_IN_SITU_TOTAL"],
+            raw_candidates=["PH_IN_SITU_TOTAL", "PH"],
             adj_var_name="PH_IN_SITU_TOTAL_ADJUSTED",
             cycle_df=cycle_df,
             val_csv_col=ph_csv_col,
@@ -1141,6 +1191,17 @@ def write_PH_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
             default_err=PH_Adjusted_ERROR_est_default,
             is_broken=is_broken,
             fallback_to_raw=False,
+        )
+
+        # Verify new PH_IN_SITU_TOTAL_ADJUSTED values after replacing with PH_FINAL
+        new_arr = np.array(bgc_file.variables["PH_IN_SITU_TOTAL_ADJUSTED"][prof_ph, :], dtype="float32")
+        new_valid = new_arr[(~np.isnan(new_arr)) & (new_arr != MISSING_VAL) & (new_arr != 99999.0) & (new_arr != -99999.0)]
+
+        old_range = f"{old_valid.min():.4f}..{old_valid.max():.4f} (n={len(old_valid)})" if len(old_valid) > 0 else "empty (n=0)"
+        new_range = f"{new_valid.min():.4f}..{new_valid.max():.4f} (n={len(new_valid)})" if len(new_valid) > 0 else "empty (n=0)"
+        print(
+            f"[{WMOfloatid}] Cycle {idx_profile:03d} (N_PROF={prof_ph}): Replaced PH_IN_SITU_TOTAL_ADJUSTED "
+            f"[{old_range}] -> from CSV '{ph_csv_col}' [{new_range}] | broken={is_broken}"
         )
 
 
@@ -1268,10 +1329,6 @@ def standardize_missing_data_and_qc(ds):
                     raw_val, raw_qc = _get_raw_val_and_qc(ds, raw_candidates, iprof, k)
                     raw_missing = np.isnan(raw_val) or raw_qc.strip() in ["", "9"]
 
-                    if raw_qc == " " and raw_missing:
-                        out_qc[k] = b" " if var.dtype.kind == "S" else " "
-                        continue
-
                     c = _decode_qc_char(arr[k]).strip()
                     adj_val_missing = (
                         (is_missing_value(adj_num_slice[k]) or adj_num_slice[k] == adj_fill_val)
@@ -1279,7 +1336,13 @@ def standardize_missing_data_and_qc(ds):
                         else True
                     )
 
-                    if raw_missing:
+                    if raw_qc == " " and raw_missing and adj_val_missing:
+                        out_qc[k] = b" " if var.dtype.kind == "S" else " "
+                        continue
+
+                    if not adj_val_missing and c in VALID_QC_CHARS and c not in ["", "4", "9"]:
+                        out_qc[k] = c.encode("utf-8") if var.dtype.kind == "S" else c
+                    elif raw_missing:
                         out_qc[k] = b"9" if var.dtype.kind == "S" else "9"
                     elif adj_val_missing or c not in VALID_QC_CHARS or c in ["", "9"]:
                         out_qc[k] = b"4" if var.dtype.kind == "S" else "4"
@@ -1332,18 +1395,17 @@ def standardize_missing_data_and_qc(ds):
                     raw_val, raw_qc = _get_raw_val_and_qc(ds, raw_candidates, iprof, k)
                     raw_missing = np.isnan(raw_val) or raw_qc.strip() in ["", "9"]
 
-                    if raw_qc == " " and raw_missing:
+                    val = data_slice[k]
+                    qc_char = _decode_qc_char(qc_slice[k]).strip() if qc_slice is not None else ""
+                    val_is_valid = (not is_missing_value(val)) and (val != fill_val)
+
+                    if raw_qc == " " and raw_missing and not val_is_valid:
                         data_slice[k] = np.float32(fill_val)
                         continue
 
-                    val = data_slice[k]
-                    qc_char = _decode_qc_char(qc_slice[k]).strip() if qc_slice is not None else ""
-
                     if (
-                        raw_missing
-                        or qc_char in ["4", "9", ""]
-                        or is_missing_value(val)
-                        or val == fill_val
+                        qc_char in ["4", "9", ""]
+                        or not val_is_valid
                     ):
                         data_slice[k] = np.float32(MISSING_VAL)
 
@@ -2625,7 +2687,7 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
         f"/data/a1/ARGO_DELAY/DMQC_BGC/data/csv/NITRATE_PH_{WMOfloatid}.csv"
     )
 
-    output_lut_dir = os.path.join(main_float_dir, "LUT_NITRATE_PH")
+    output_lut_dir = os.path.join(main_float_dir, "NITRATE_PH")
     today_str = dt.now().strftime("%Y-%m-%d")
     final_out_dir = os.path.join(output_lut_dir, today_str)
 
@@ -2638,6 +2700,7 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
     os.makedirs(final_out_dir, exist_ok=True)
 
     df_bio = pd.read_csv(nit_ph_dmqc_csv_path, low_memory=False)
+    df_bio.columns = [str(c).strip() for c in df_bio.columns]
     df_bio["CYCLE_NUMBER"] = pd.to_numeric(df_bio["CYCLE_NUMBER"], errors="coerce")
 
     all_bd_files = sorted(
@@ -2742,6 +2805,22 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
         final_processed_files.append(new_path)
 
     print(f"[{WMOfloatid}] Wrote {len(final_processed_files)} BD files to {final_out_dir}")
+
+    # Verify PH_IN_SITU_TOTAL_ADJUSTED in finalized BD files on disk
+    ph_populated_cycles = 0
+    total_ph_valid_pts = 0
+    for fpath in final_processed_files:
+        with nc.Dataset(fpath, "r") as ds_chk:
+            if "PH_IN_SITU_TOTAL_ADJUSTED" in ds_chk.variables:
+                ph_adj_data = np.array(ds_chk.variables["PH_IN_SITU_TOTAL_ADJUSTED"][:], dtype="float32")
+                valid_pts = ph_adj_data[(~np.isnan(ph_adj_data)) & (ph_adj_data != MISSING_VAL) & (ph_adj_data != 99999.0) & (ph_adj_data != -99999.0)]
+                if len(valid_pts) > 0:
+                    ph_populated_cycles += 1
+                    total_ph_valid_pts += len(valid_pts)
+    print(
+        f"[{WMOfloatid}] VERIFICATION: PH_IN_SITU_TOTAL_ADJUSTED populated in "
+        f"{ph_populated_cycles}/{len(final_processed_files)} BD files ({total_ph_valid_pts} total valid levels)."
+    )
 
     # --------------------------------------------------------------------------
     # Step 8.5: Audit Missing Value / Blank Padding Alignment (NITRATE, PH_IN_SITU_TOTAL)
