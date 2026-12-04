@@ -227,7 +227,6 @@ for (woko in float_ids) {
   
   # --- STEP 1: DOWNLOAD & EXTRACT PROFILES ---
   for (kiwi in crit) {
-    if (substr(prof_id[kiwi], 14, 14) == "D") next 
     if (is.na(time_index[kiwi])) next 
     
     www <- substr(prof_id[kiwi], 3, 13)
@@ -390,26 +389,29 @@ for (woko in float_ids) {
       PRES_ADJUSTED = PRES
     ) %>%
     left_join(calib_df, by = c("float_ids", "CYCLE_NUMBER")) %>%
-    convert_fill_to_nan()
-  
-  # Elapsed time in years since deployment
-  delta_years <- as.numeric(difftime(df_all$DATE_TIME, df_all$launch_date, units = "days")) / 365.25
-  
-  df_all <- df_all %>%
+    convert_fill_to_nan() %>%
     mutate(
+      # Elapsed time in years since deployment (computed row-aligned inside mutate)
+      DELTA_YEARS = as.numeric(difftime(DATE_TIME, launch_date, units = "days")) / 365.25,
+      
       has_nit_calib = !is.na(nitrate_gain) | !is.na(nitrate_offset) | !is.na(nitrate_drift),
       has_ph_calib  = !is.na(ph_gain)      | !is.na(ph_offset)      | !is.na(ph_drift),
       
-      # BGC-Argo Cookbook & Maurer et al. (2021) Eq. 1 & 2:
-      # X_ADJUSTED = (GAIN * X_RAW) + OFFSET + (DRIFT * delta_years)
+      # Safe effective gains (default to 1 if NA or 0)
+      eff_nit_gain = ifelse(is.na(nitrate_gain) | nitrate_gain == 0, 1.0, nitrate_gain),
+      eff_ph_gain  = ifelse(is.na(ph_gain)      | ph_gain == 0,      1.0, ph_gain),
+      
+      # BGC-Argo Cookbooks & Maurer et al. (2021) SAGE v2 bias-subtraction convention:
+      # SAGE exports anomaly = Float_raw - Reference, so offset and drift are SUBTRACTED:
+      # X_ADJUSTED = (X_RAW - (OFFSET + DRIFT * DELTA_YEARS)) / GAIN
       NITRATE_CALCULATED_ADJ = ifelse(
         !is.na(NITRATE) & has_nit_calib,
-        (coalesce(nitrate_gain, 1) * NITRATE) + coalesce(nitrate_offset, 0) + (coalesce(nitrate_drift, 0) * delta_years),
+        (NITRATE - (coalesce(nitrate_offset, 0) + coalesce(nitrate_drift, 0) * DELTA_YEARS)) / eff_nit_gain,
         NaN
       ),
       PH_CALCULATED_ADJ = ifelse(
         !is.na(PH_IN_SITU_TOTAL) & has_ph_calib,
-        (coalesce(ph_gain, 1) * PH_IN_SITU_TOTAL) + coalesce(ph_offset, 0) + (coalesce(ph_drift, 0) * delta_years),
+        (PH_IN_SITU_TOTAL - (coalesce(ph_offset, 0) + coalesce(ph_drift, 0) * DELTA_YEARS)) / eff_ph_gain,
         NaN
       ),
       
@@ -637,7 +639,11 @@ for (woko in float_ids) {
       NITRATE_ADJUSTED_ERROR          = ifelse(NITRATE_FINAL_QC != 9 & !is.na(NITRATE_FINAL), 0.50, NaN),
       PH_IN_SITU_TOTAL_ADJUSTED_ERROR = ifelse(PH_FINAL_QC != 9 & !is.na(PH_FINAL), 0.007, NaN)
     ) %>%
-    select(-c(NITRATE_FINAL_RAW, PH_FINAL_RAW, pres_missing_or_bad, has_nit_calib, has_ph_calib, PSAL_ADJUSTED_QC, PRES_INVERSION))
+    select(-c(
+      NITRATE_FINAL_RAW, PH_FINAL_RAW, pres_missing_or_bad, 
+      has_nit_calib, has_ph_calib, eff_nit_gain, eff_ph_gain,
+      PSAL_ADJUSTED_QC, PRES_INVERSION
+    ))
   
   # Bottle samples
   df_nit_bottle_master <- Bottle_Vali %>%
@@ -943,7 +949,7 @@ for (woko in float_ids) {
     rename_with(toupper) %>%
     relocate(
       any_of(c(
-        "FLOAT_NUM", "CYCLE_NUMBER", "PRES", "TEMP", "PSAL", 
+        "FLOAT_NUM", "CYCLE_NUMBER", "DELTA_YEARS", "PRES", "TEMP", "PSAL", 
         "NITRATE", "NITRATE_ADJUSTED", "NITRATE_FINAL", "NITRATE_FINAL_QC", "NITRATE_ADJUSTED_ERROR", 
         "PH_IN_SITU_TOTAL", "PH_IN_SITU_TOTAL_ADJUSTED", "PH_FINAL", "PH_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_ERROR"
       ))
