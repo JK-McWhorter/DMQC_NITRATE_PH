@@ -53,6 +53,28 @@ FLOAT_TYPES = {
 
 WMO_FLOAT_IDS = list(FLOAT_TYPES.keys())
 
+# Strictly restrict all NetCDF BD-file modifications to NITRATE and PH_IN_SITU_TOTAL
+DMQC_TARGET_PARAMS = ("NITRATE", "PH_IN_SITU_TOTAL")
+
+# Prefixes of non-target BGC sensors verified to remain untouched between input B-file and output BD-file
+UNTOUCHED_BGC_PREFIXES = (
+    "DOXY",
+    "CHLA",
+    "BBP700",
+    "FLUORESCENCE_CHLA",
+    "CHLA_FLUORESCENCE",
+    "TEMP_DOXY",
+    "TPHASE_DOXY",
+    "RPHASE_DOXY",
+    "PHASE_DELAY_DOXY",
+    "FREQUENCY_DOXY",
+    "PROFILE_DOXY_QC",
+    "PROFILE_CHLA_QC",
+    "PROFILE_BBP700_QC",
+    "PROFILE_CHLA_FLUORESCENCE_QC",
+    "PROFILE_FLUORESCENCE_CHLA_QC",
+)
+
 # Central storage location for input B-files
 INPUT_STORAGE_DIR = "/data/a1/ARGO_DELAY/DMQC_BGC/storage/"
 
@@ -67,9 +89,9 @@ comment_dmqc_operator_bgc = (
 )
 history_institution = "AO"
 
-# NITRATE & pH Scientific Calibration Metadata (SAGE v2 & Maurer et al., 2021)
+# NITRATE & PH_IN_SITU_TOTAL Scientific Calibration Metadata (SAGE v2 & Maurer et al., 2021)
 NITRATE_Adjusted_ERROR_est_default = 0.50
-PH_Adjusted_ERROR_est_default = 0.007
+PH_IN_SITU_TOTAL_Adjusted_ERROR_est_default = 0.007
 
 scientific_calibration_equation_NITRATE = (
     "NITRATE_ADJUSTED = (NITRATE_GAIN * NITRATE) + NITRATE_OFFSET + (NITRATE_DRIFT * delta_years)"
@@ -79,12 +101,13 @@ scientific_calibration_comment_NITRATE = (
     "following BGC-Argo Nitrate Cookbook and Maurer et al. (2021, https://doi.org/10.3389/fmars.2021.683207)"
 )
 
-scientific_calibration_equation_PH = (
-    "PH_IN_SITU_TOTAL_ADJUSTED = (PH_GAIN * PH_IN_SITU_TOTAL) + PH_OFFSET + (PH_DRIFT * delta_years)"
+scientific_calibration_equation_PH_IN_SITU_TOTAL = (
+    "PH_IN_SITU_TOTAL_ADJUSTED = (PH_IN_SITU_TOTAL_GAIN * PH_IN_SITU_TOTAL) "
+    "+ PH_IN_SITU_TOTAL_OFFSET + (PH_IN_SITU_TOTAL_DRIFT * delta_years)"
 )
-scientific_calibration_comment_PH = (
+scientific_calibration_comment_PH_IN_SITU_TOTAL = (
     "PH_IN_SITU_TOTAL delayed-mode adjustment computed with SAGE v2 per-cycle gain, offset, and drift "
-    "following BGC-Argo pH Cookbook and Maurer et al. (2021, https://doi.org/10.3389/fmars.2021.683207)"
+    "following BGC-Argo PH_IN_SITU_TOTAL Cookbook and Maurer et al. (2021, https://doi.org/10.3389/fmars.2021.683207)"
 )
 
 scientific_calibration_comment_BROKEN = (
@@ -93,25 +116,18 @@ scientific_calibration_comment_BROKEN = (
 scientific_calibration_equation_BROKEN = "Not applicable"
 scientific_calibration_coefficient_BROKEN = "Not applicable"
 
+# Valid ranges managed by this script (strictly NITRATE and PH_IN_SITU_TOTAL;
+# DOXY, CHLA, BBP700, CHLA_FLUORESCENCE, etc. are left untouched)
 ARGO_VALID_RANGES = {
-    "LATITUDE": (-90.0, 90.0),
-    "LONGITUDE": (-180.0, 180.0),
-    "PRES": (0.0, 12000.0),
-    "TEMP_DOXY": (-2.5, 40.0),
-    "CHLA_FLUORESCENCE": (0.0, 50.0),
-    "CHLA_FLUORESCENCE_ADJUSTED": (0.0, 50.0),
-    "RPHASE_DOXY": (0.0, 500.0),
     "HUMIDITY_NITRATE": (0.0, 100.0),
-    "TPHASE_DOXY": (0.0, 500.0),
-    "PHASE_DELAY_DOXY": (0.0, 500.0),
-    "FREQUENCY_DOXY": (0.0, 100000.0),
-    "DOXY": (0.0, 600.0),
-    "DOXY_ADJUSTED": (0.0, 600.0),
     "NITRATE": (-5.0, 100.0),
     "NITRATE_ADJUSTED": (-5.0, 100.0),
     "PH_IN_SITU_TOTAL": (6.5, 9.0),
     "PH_IN_SITU_TOTAL_ADJUSTED": (6.5, 9.0),
 }
+
+# Only strip forbidden valid_min/valid_max from NITRATE / PH_IN_SITU_TOTAL auxiliary/error variables
+FORBIDDEN_ATTR_TARGET_PREFIXES = ("NITRATE_", "PH_IN_SITU_TOTAL_")
 
 VALID_QC_CHARS = {"0", "1", "2", "3", "4", "5", "8", "9"}
 VALID_DATA_MODES = {"R", "A", "D"}
@@ -119,20 +135,25 @@ MISSING_VAL = 99999.0
 
 CSV_COL_MAP = {
     "NITRATE": ["NITRATE_FINAL", "NITRATE_ADJUSTED"],
-    "PH_IN_SITU_TOTAL": ["PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED", "PH_FINAL"],
+    "PH_IN_SITU_TOTAL": ["PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED"],
 }
 
+# CSV header standardization map (sole place translating legacy PH_* CSV headers to PH_IN_SITU_TOTAL_*)
 CSV_HEADER_RENAME_MAP = {
     "PH_FINAL": "PH_IN_SITU_TOTAL_FINAL",
     "PH_FINAL_QC": "PH_IN_SITU_TOTAL_FINAL_QC",
     "PH_FINAL_ERROR": "PH_IN_SITU_TOTAL_FINAL_ERROR",
+    "PH_GAIN": "PH_IN_SITU_TOTAL_GAIN",
+    "PH_OFFSET": "PH_IN_SITU_TOTAL_OFFSET",
+    "PH_DRIFT": "PH_IN_SITU_TOTAL_DRIFT",
 }
 
 
 def standardize_csv_headers(df_bio, csv_path=None):
     """
-    Renames legacy PH_FINAL / PH_FINAL_QC headers to PH_IN_SITU_TOTAL_FINAL /
-    PH_IN_SITU_TOTAL_FINAL_QC for consistency with BGC-Argo NetCDF variable names.
+    Renames legacy PH_FINAL / PH_FINAL_QC / PH_FINAL_ERROR (and PH_GAIN / PH_OFFSET / PH_DRIFT)
+    headers to PH_IN_SITU_TOTAL_FINAL / PH_IN_SITU_TOTAL_FINAL_QC / PH_IN_SITU_TOTAL_FINAL_ERROR
+    for consistency with BGC-Argo NetCDF variable names.
     If csv_path is provided and headers were renamed, updates the CSV file on disk.
     """
     df_bio.columns = [str(c).strip() for c in df_bio.columns]
@@ -168,6 +189,17 @@ def _decode_qc_char(qval):
     if isinstance(qval, (bytes, np.bytes_)):
         return qval.decode("utf-8", errors="ignore")
     return str(qval)
+
+
+def _decode_char_array_to_str(char_arr):
+    if char_arr is None:
+        return ""
+    if hasattr(char_arr, "filled"):
+        char_arr = char_arr.filled(b" ")
+    return "".join([
+        (c.decode("utf-8", errors="ignore") if isinstance(c, (bytes, np.bytes_)) else str(c))
+        for c in np.ravel(char_arr)
+    ]).strip()
 
 
 def _get_raw_val_and_qc(ds, raw_candidates, iprof, level_idx):
@@ -232,7 +264,7 @@ def _get_param_active_max_level(ds, raw_candidates, iprof):
 
 
 # ==============================================================================
-# SECTION 2: Architecture & NetCDF Helper Functions
+# SECTION 2: Architecture & NetCDF Helper Functions (NITRATE & PH_IN_SITU_TOTAL Only)
 # ==============================================================================
 
 def safe_rename(from_file, to_file):
@@ -246,12 +278,9 @@ def safe_rename(from_file, to_file):
 
 def compact_station_parameters_and_nparam(nc_path):
     """
-    Fixes two Argo GDAC format checker warnings on BD files:
-1. 'STATION_PARAMETERS[i,*]: Empty entries in list' -> left-aligns non-empty
-       STATION_PARAMETERS[iprof, :] and re-indexes PARAMETER_DATA_MODE and
-       SCIENTIFIC_CALIB_* along N_PARAM to match.
-2. 'N_PARAM: Larger than necessary' -> shrinks the N_PARAM dimension to the
-       exact maximum number of used parameters across all N_PROF profiles.
+    Left-aligns STATION_PARAMETERS and shrinks oversized N_PARAM while copying all
+    non-N_PARAM variables (DOXY, CHLA, BBP700, PROFILE_*_QC, etc.) byte-for-byte
+    with auto_mask disabled on both input and output datasets and variables.
     """
     ds = nc.Dataset(nc_path, "r")
     ds.set_auto_mask(False)
@@ -282,8 +311,7 @@ def compact_station_parameters_and_nparam(nc_path):
                     seen_blank = True
             per_prof_indices.append(used_j)
 
-        new_n_param = max((len(u) for u in per_prof_indices), default=1)
-        new_n_param = max(1, new_n_param)
+        new_n_param = max(1, max((len(u) for u in per_prof_indices), default=1))
 
         if new_n_param == old_n_param and not has_internal_gaps:
             return
@@ -304,19 +332,23 @@ def compact_station_parameters_and_nparam(nc_path):
 
             for vname, var in ds.variables.items():
                 fill_val = getattr(var, "_FillValue", None)
-                kwargs = {}
-                if fill_val is not None:
-                    kwargs["fill_value"] = fill_val
+                kwargs = {"fill_value": fill_val} if fill_val is not None else {}
 
                 out_var = out.createVariable(vname, var.datatype, var.dimensions, **kwargs)
+                out_var.set_auto_mask(False)
                 for attr in var.ncattrs():
                     if attr != "_FillValue":
                         out_var.setncattr(attr, var.getncattr(attr))
 
+                var.set_auto_mask(False)
                 data = np.array(var[:], copy=True)
 
                 if "N_PARAM" not in var.dimensions:
-                    out_var[:] = data
+                    # Preserve exact |S1 character bytes without null-byte coercion
+                    if data.dtype.kind == "S" and data.ndim >= 1:
+                        out_var[:] = data.astype(var.dtype)
+                    else:
+                        out_var[:] = data
                     continue
 
                 param_axis = var.dimensions.index("N_PARAM")
@@ -325,7 +357,7 @@ def compact_station_parameters_and_nparam(nc_path):
                 new_shape = list(data.shape)
                 new_shape[param_axis] = new_n_param
                 if data.dtype.kind == "S":
-                    new_data = np.full(new_shape, b" ", dtype=data.dtype)
+                    new_data = np.full(new_shape, b" ", dtype=var.dtype)
                 else:
                     fval = fill_val if fill_val is not None else MISSING_VAL
                     new_data = np.full(new_shape, fval, dtype=data.dtype)
@@ -360,7 +392,7 @@ def compact_station_parameters_and_nparam(nc_path):
         safe_rename(tmp_compact, nc_path)
 
 
-def is_broken_ph_sensor_float(WMOfloatid, cycle_num):
+def is_broken_ph_in_situ_total_sensor_float(WMOfloatid, cycle_num):
     """Matches manual visual-inspection bad-cycle overrides from DMQC evaluation."""
     float_str = str(WMOfloatid)
     cycle_num = int(cycle_num)
@@ -393,20 +425,10 @@ def get_station_parameters_for_profile(ds, iprof):
     return param_names
 
 
-def get_profiles_for_parameter(ds, param_base):
+def get_profiles_for_parameter(ds, param_base, fallback_profs=None):
     """
-    Returns ALL profile indices (N_PROF) where param_base is located, checking:
-      1. STATION_PARAMETERS metadata across each N_PROF
-      2. Fallback: non-NaN / non-FillValue data presence across N_PROF slices
+    Returns ALL profile indices (N_PROF) where param_base (NITRATE or PH_IN_SITU_TOTAL) is located.
     """
-    target_names = {param_base}
-    if param_base in ["PH", "PH_IN_SITU_TOTAL"]:
-        target_names = {"PH_IN_SITU_TOTAL", "PH"}
-    elif param_base == "NITRATE":
-        target_names = {"NITRATE"}
-    elif param_base in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]:
-        target_names = {"CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"}
-
     matching_profs = []
     n_prof = ds.dimensions["N_PROF"].size
 
@@ -415,91 +437,147 @@ def get_profiles_for_parameter(ds, param_base):
         for iprof in range(n_prof):
             prof_params = get_station_parameters_for_profile(ds, iprof)
             for p in prof_params:
-                if p in target_names or any(p.startswith(t) for t in target_names):
+                if p == param_base:
                     matching_profs.append(iprof)
                     break
 
-    # Method 2: Fallback check for non-NaN / non-FillValue data across N_PROF
+    # Method 2: Check for non-NaN / non-FillValue data across N_PROF slices
     if not matching_profs:
-        for tname in target_names:
-            for candidate_var in (tname, f"{tname}_ADJUSTED"):
-                if candidate_var in ds.variables:
-                    var = ds.variables[candidate_var]
-                    fill_v = getattr(var, "_FillValue", MISSING_VAL)
-                    if var.ndim > 1:
-                        for iprof in range(var.shape[0]):
-                            if iprof in matching_profs:
-                                continue
-                            sl = var[iprof, :]
-                            vals = sl.filled(np.nan) if hasattr(sl, "filled") else np.array(sl, dtype="float32")
-                            valid = (
-                                (~np.isnan(vals))
-                                & (vals != fill_v)
-                                & (vals != MISSING_VAL)
-                                & (vals != 99999.0)
-                                & (vals != -99999.0)
-                            )
-                            if valid.any():
-                                matching_profs.append(iprof)
-                    elif var.ndim == 1 and 0 not in matching_profs:
-                        vals = var[:].filled(np.nan) if hasattr(var[:], "filled") else np.array(var[:], dtype="float32")
-                        valid = (~np.isnan(vals)) & (vals != fill_v) & (vals != MISSING_VAL) & (vals != 99999.0)
+        for candidate_var in (f"{param_base}_ADJUSTED", param_base):
+            if candidate_var in ds.variables:
+                var = ds.variables[candidate_var]
+                fill_v = getattr(var, "_FillValue", MISSING_VAL)
+                if var.ndim > 1:
+                    for iprof in range(var.shape[0]):
+                        if iprof in matching_profs:
+                            continue
+                        sl = var[iprof, :]
+                        vals = sl.filled(np.nan) if hasattr(sl, "filled") else np.array(sl, dtype="float32")
+                        valid = (
+                            (~np.isnan(vals))
+                            & (vals != fill_v)
+                            & (vals != MISSING_VAL)
+                            & (vals != 99999.0)
+                            & (vals != -99999.0)
+                        )
                         if valid.any():
-                            matching_profs.append(0)
+                            matching_profs.append(iprof)
+                elif var.ndim == 1 and 0 not in matching_profs:
+                    vals = var[:].filled(np.nan) if hasattr(var[:], "filled") else np.array(var[:], dtype="float32")
+                    valid = (~np.isnan(vals)) & (vals != fill_v) & (vals != MISSING_VAL) & (vals != 99999.0)
+                    if valid.any():
+                        matching_profs.append(0)
+
+    # Method 3: Use float-level pre-detected N_PROF indices if this cycle file has blank/uninitialized slices
+    if not matching_profs and fallback_profs:
+        if param_base in ds.variables or f"{param_base}_ADJUSTED" in ds.variables:
+            for iprof in fallback_profs:
+                if 0 <= iprof < n_prof and iprof not in matching_profs:
+                    matching_profs.append(iprof)
 
     return sorted(matching_profs)
 
 
-def get_profile_for_parameter(ds, param_base):
-    profs = get_profiles_for_parameter(ds, param_base)
+def detect_float_ph_in_situ_total_nprof(b_files, WMOfloatid):
+    """
+    Pre-scans a float's input B-files (BD/BR) to detect which N_PROF index (or indices)
+    holds PH_IN_SITU_TOTAL_ADJUSTED / PH_IN_SITU_TOTAL for that float.
+    """
+    detected_from_meta = set()
+    detected_from_data = set()
+    detected_from_qc = set()
+    max_n_prof_seen = 0
+    has_ph_in_situ_total_variable = False
+
+    for fpath in b_files:
+        try:
+            with nc.Dataset(fpath, "r") as ds:
+                ds.set_auto_mask(False)
+                n_prof = ds.dimensions["N_PROF"].size
+                max_n_prof_seen = max(max_n_prof_seen, n_prof)
+
+                if any(v in ds.variables for v in ["PH_IN_SITU_TOTAL_ADJUSTED", "PH_IN_SITU_TOTAL"]):
+                    has_ph_in_situ_total_variable = True
+
+                # 1. Check STATION_PARAMETERS
+                if "STATION_PARAMETERS" in ds.variables:
+                    for iprof in range(n_prof):
+                        params = get_station_parameters_for_profile(ds, iprof)
+                        if "PH_IN_SITU_TOTAL" in params:
+                            detected_from_meta.add(iprof)
+
+                # 2. Check valid numeric values in PH_IN_SITU_TOTAL_ADJUSTED and PH_IN_SITU_TOTAL
+                for vname in ["PH_IN_SITU_TOTAL_ADJUSTED", "PH_IN_SITU_TOTAL"]:
+                    if vname in ds.variables:
+                        var = ds.variables[vname]
+                        fill_v = getattr(var, "_FillValue", MISSING_VAL)
+                        if var.ndim > 1:
+                            for iprof in range(var.shape[0]):
+                                vals = np.array(var[iprof, :], dtype="float32")
+                                valid = (
+                                    (~np.isnan(vals))
+                                    & (vals != fill_v)
+                                    & (vals != MISSING_VAL)
+                                    & (vals != 99999.0)
+                                    & (vals != -99999.0)
+                                )
+                                if valid.any():
+                                    detected_from_data.add(iprof)
+
+                # 3. Check non-blank QC flags in PH_IN_SITU_TOTAL_ADJUSTED_QC / PH_IN_SITU_TOTAL_QC
+                for qname in ["PH_IN_SITU_TOTAL_ADJUSTED_QC", "PH_IN_SITU_TOTAL_QC"]:
+                    if qname in ds.variables:
+                        qvar = ds.variables[qname]
+                        if qvar.ndim > 1:
+                            for iprof in range(qvar.shape[0]):
+                                qarr = qvar[iprof, :]
+                                if any(_decode_qc_char(q).strip() in VALID_QC_CHARS for q in qarr):
+                                    detected_from_qc.add(iprof)
+        except Exception:
+            traceback.print_exc()
+
+    combined = sorted(detected_from_meta | detected_from_data | detected_from_qc)
+
+    if not combined and has_ph_in_situ_total_variable and max_n_prof_seen > 0:
+        fallback_idx = max_n_prof_seen - 1 if max_n_prof_seen > 1 else 0
+        combined = [fallback_idx]
+
+    print(
+        f"[{WMOfloatid}] Pre-scan PH_IN_SITU_TOTAL_ADJUSTED detection -> N_PROF={combined} "
+        f"(meta={sorted(detected_from_meta)}, data={sorted(detected_from_data)}, qc={sorted(detected_from_qc)})"
+    )
+    return combined
+
+
+def get_profile_for_parameter(ds, param_base, fallback_profs=None):
+    profs = get_profiles_for_parameter(ds, param_base, fallback_profs=fallback_profs)
     return profs[0] if profs else None
 
 
-def detect_parameter_profile(ds, param_prefix):
-    prof = get_profile_for_parameter(ds, param_prefix)
+def detect_parameter_profile(ds, param_prefix, fallback_profs=None):
+    """Locates which N_PROF slice contains NITRATE, PH_IN_SITU_TOTAL, or PRES."""
+    prof = get_profile_for_parameter(ds, param_prefix, fallback_profs=fallback_profs)
     if prof is not None:
         return prof
 
-    target_prefixes = [param_prefix]
-    if param_prefix in ["PH", "PH_IN_SITU_TOTAL"]:
-        target_prefixes = ["PH_IN_SITU_TOTAL", "PH"]
-    elif param_prefix == "NITRATE":
-        target_prefixes = ["NITRATE"]
-    elif param_prefix in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]:
-        target_prefixes = ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]
-
-    for tp in target_prefixes:
-        for candidate_var in [tp, f"{tp}_ADJUSTED"]:
-            if candidate_var in ds.variables:
-                var = ds.variables[candidate_var]
-                if var.ndim > 1:
-                    for iprof in range(var.shape[0]):
-                        sl = var[iprof, :]
-                        vals = sl.filled(MISSING_VAL) if hasattr(sl, "filled") else np.array(sl)
-                        if (~pd.isna(vals) & (vals != MISSING_VAL) & (vals != 99999.0)).any():
-                            return iprof
+    for candidate_var in [f"{param_prefix}_ADJUSTED", param_prefix]:
+        if candidate_var in ds.variables:
+            var = ds.variables[candidate_var]
+            if var.ndim > 1:
+                for iprof in range(var.shape[0]):
+                    sl = var[iprof, :]
+                    vals = sl.filled(MISSING_VAL) if hasattr(sl, "filled") else np.array(sl)
+                    if (~pd.isna(vals) & (vals != MISSING_VAL) & (vals != 99999.0)).any():
+                        return iprof
     return 0
 
 
 def has_valid_measurements(bgc_file, param, iprof=None):
+    """Checks valid measurements for NITRATE, PH_IN_SITU_TOTAL, or PRES."""
     if iprof is None:
         iprof = detect_parameter_profile(bgc_file, param)
 
-    param_candidates = [param]
-    if param == "PRES":
-        param_candidates.extend(["PRES_ADJUSTED"])
-    elif param == "NITRATE":
-        param_candidates.extend(["NITRATE", "NITRATE_ADJUSTED"])
-    elif param in ["PH", "PH_IN_SITU_TOTAL"]:
-        param_candidates.extend(["PH_IN_SITU_TOTAL", "PH_IN_SITU_TOTAL_ADJUSTED"])
-    elif param == "CHLA":
-        param_candidates.extend(["CHLA_ADJUSTED", "CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"])
-    elif param in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]:
-        param_candidates.extend(["CHLA_FLUORESCENCE_ADJUSTED", "FLUORESCENCE_CHLA_ADJUSTED"])
-    elif param == "BBP700":
-        param_candidates.extend(["BBP700_ADJUSTED"])
-    elif param == "DOXY":
-        param_candidates.extend(["DOXY_ADJUSTED"])
+    param_candidates = [param, f"{param}_ADJUSTED"]
 
     for p in param_candidates:
         if p in bgc_file.variables:
@@ -525,6 +603,7 @@ def has_csv_calibration(cycle_df, p_name):
 
 
 def get_param_data_mode(bgc_file, iprof, param_base):
+    """Lookup of PARAMETER_DATA_MODE for NITRATE, PH_IN_SITU_TOTAL, or PRES."""
     if param_base == "PRES":
         return "R"
 
@@ -547,19 +626,13 @@ def get_param_data_mode(bgc_file, iprof, param_base):
     if isinstance(pdm_array, np.ma.MaskedArray):
         pdm_array = pdm_array.filled(b" ")
 
-    target_names = [param_base]
-    if param_base in ["PH", "PH_IN_SITU_TOTAL"]:
-        target_names = ["PH_IN_SITU_TOTAL", "PH"]
-    elif param_base in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]:
-        target_names = ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]
-
     for j, p_bytes in enumerate(station_params):
         p_str = "".join([
             (c.decode("utf-8", errors="ignore") if isinstance(c, (bytes, np.bytes_)) else str(c))
             for c in p_bytes
         ]).strip()
 
-        if p_str in target_names or any(p_str.startswith(tn) for tn in target_names):
+        if p_str == param_base:
             mode_str = _decode_qc_char(pdm_array[j]).strip()
             return mode_str if mode_str in VALID_DATA_MODES else "99999"
 
@@ -571,30 +644,55 @@ def get_param_data_mode(bgc_file, iprof, param_base):
     return "99999"
 
 
-def write_parameter_data_modes(bgc_file, WMOfloatid=None, cycle_num=None, cycle_df=None):
+def write_parameter_data_modes(bgc_file, WMOfloatid=None, cycle_num=None, cycle_df=None, detected_ph_in_situ_total_profs=None):
     """
-    Sets PARAMETER_DATA_MODE[iprof, j] = 'D' for DMQC-managed BGC parameters
-    (NITRATE and PH_IN_SITU_TOTAL) while preserving existing modes on other BGC
-    parameters, and derives DATA_MODE[iprof] strictly from PARAMETER_DATA_MODE[iprof, :].
+    Sets PARAMETER_DATA_MODE[iprof, j] = 'D' ONLY for NITRATE and PH_IN_SITU_TOTAL.
+    Leaves PARAMETER_DATA_MODE[iprof, j] byte-for-byte untouched for DOXY, CHLA, BBP700,
+    CHLA_FLUORESCENCE, and all other parameters, and derives DATA_MODE[iprof] from
+    PARAMETER_DATA_MODE[iprof, :].
     """
     bgc_file.set_auto_mask(False)
     try:
         n_param = bgc_file.dimensions["N_PARAM"].size
         n_prof = bgc_file.dimensions["N_PROF"].size
+        str_len = bgc_file.variables["STATION_PARAMETERS"].shape[-1]
 
+        sp_var = bgc_file.variables["STATION_PARAMETERS"]
         pdm_var = bgc_file.variables["PARAMETER_DATA_MODE"]
         dm_var = bgc_file.variables["DATA_MODE"]
 
+        sp = np.array(sp_var[:], copy=True)
         pdm = np.array(pdm_var[:], dtype="|S1", copy=True)
         data_mode = np.array(dm_var[:], dtype="|S1", copy=True)
+
+        # Ensure detected N_PROF slices ONLY for NITRATE and PH_IN_SITU_TOTAL are registered in STATION_PARAMETERS
+        for target_p in DMQC_TARGET_PARAMS:
+            fb = detected_ph_in_situ_total_profs if target_p == "PH_IN_SITU_TOTAL" else None
+            profs_for_p = get_profiles_for_parameter(bgc_file, target_p, fallback_profs=fb)
+
+            for iprof in profs_for_p:
+                if not (0 <= iprof < n_prof):
+                    continue
+                existing_params = [
+                    "".join([
+                        (c.decode("utf-8", errors="ignore") if isinstance(c, (bytes, np.bytes_)) else str(c))
+                        for c in sp[iprof, j]
+                    ]).strip()
+                    for j in range(n_param)
+                ]
+                if target_p not in existing_params:
+                    for j in range(n_param):
+                        if not existing_params[j]:
+                            padded = target_p.ljust(str_len)[:str_len].encode("utf-8")
+                            sp[iprof, j, :] = np.frombuffer(padded, dtype="|S1")
+                            break
 
         mode_rank = {"R": 1, "A": 2, "D": 3}
 
         for iprof in range(n_prof):
-            param_mat = bgc_file.variables["STATION_PARAMETERS"][iprof]
             prof_modes = []
             for j in range(n_param):
-                p_bytes = param_mat[j]
+                p_bytes = sp[iprof, j]
                 p_str = "".join([
                     (c.decode("utf-8", errors="ignore") if isinstance(c, (bytes, np.bytes_)) else str(c))
                     for c in p_bytes
@@ -603,24 +701,21 @@ def write_parameter_data_modes(bgc_file, WMOfloatid=None, cycle_num=None, cycle_
                 if not p_str:
                     continue
 
-                existing_m = _decode_qc_char(pdm[iprof, j]).strip()
-                if existing_m not in VALID_DATA_MODES:
-                    existing_m = "R"
-
-                if p_str == "PRES" or p_str.startswith("DOWN_IRRADIANCE") or p_str.startswith("UP_RADIANCE"):
-                    pdm[iprof, j] = b"R"
-                    prof_modes.append("R")
-                elif p_str in ["NITRATE", "PH_IN_SITU_TOTAL"]:
+                if p_str in DMQC_TARGET_PARAMS:
                     pdm[iprof, j] = b"D"
                     prof_modes.append("D")
                 else:
-                    # Preserve existing mode of CHLA, BBP700, DOXY, etc.
-                    prof_modes.append(existing_m)
+                    # Do NOT write to pdm[iprof, j] for DOXY, CHLA, BBP700, CHLA_FLUORESCENCE, or any other sensor;
+                    # strictly read its existing mode for profile-level DATA_MODE derivation.
+                    existing_m = _decode_qc_char(pdm[iprof, j]).strip()
+                    if existing_m in VALID_DATA_MODES:
+                        prof_modes.append(existing_m)
 
             if prof_modes:
                 best_mode = max(prof_modes, key=lambda m: mode_rank.get(m, 1))
                 data_mode[iprof] = best_mode.encode("utf-8")
 
+        sp_var[:] = sp
         pdm_var[:] = pdm
         dm_var[:] = data_mode
         bgc_file.sync()
@@ -630,11 +725,8 @@ def write_parameter_data_modes(bgc_file, WMOfloatid=None, cycle_num=None, cycle_
 
 def enforce_empty_adjusted_modes_to_realtime(bgc_file):
     """
-    Ensures PARAMETER_DATA_MODE and DATA_MODE align with _ADJUSTED / _ADJUSTED_QC:
-- Keeps 'D'/'A' mode whenever _ADJUSTED has valid values OR _ADJUSTED_QC has valid flags
-      ('1', '2', '3', '4', '5', '8' — including broken/uncalibrated cycles flagged '4').
-- Reverts NITRATE / PH_IN_SITU_TOTAL to 'R' only when all levels are missing ('9' or ' ').
-- Recomputes DATA_MODE[iprof] strictly from PARAMETER_DATA_MODE[iprof, :].
+    Ensures PARAMETER_DATA_MODE and DATA_MODE align with _ADJUSTED / _ADJUSTED_QC
+    ONLY for NITRATE and PH_IN_SITU_TOTAL (leaves DOXY, CHLA, BBP700, CHLA_FLUORESCENCE untouched).
     """
     if "STATION_PARAMETERS" not in bgc_file.variables or "PARAMETER_DATA_MODE" not in bgc_file.variables:
         return
@@ -666,7 +758,7 @@ def enforce_empty_adjusted_modes_to_realtime(bgc_file):
                     continue
 
                 cur_mode = _decode_qc_char(pdm[iprof, j]).strip()
-                if cur_mode in ["D", "A"] and p_str in ["NITRATE", "PH_IN_SITU_TOTAL"]:
+                if cur_mode in ["D", "A"] and p_str in DMQC_TARGET_PARAMS:
                     adj_var = f"{p_str}_ADJUSTED"
                     has_any_adj = False
 
@@ -712,12 +804,11 @@ def enforce_empty_adjusted_modes_to_realtime(bgc_file):
 
 def sync_data_mode_with_parameter_modes(bgc_file, WMOfloatid=None):
     """
-    Guarantees strict GDAC consistency between DATA_MODE[iprof] and PARAMETER_DATA_MODE[iprof, :]:
-1. If a BGC file has zero 'D' parameters in PARAMETER_DATA_MODE, promotes NITRATE or
+    Aligns DATA_MODE[iprof] with PARAMETER_DATA_MODE[iprof, :]:
+    1. If a BGC file has zero 'D' parameters in PARAMETER_DATA_MODE, promotes ONLY NITRATE or
        PH_IN_SITU_TOTAL in PARAMETER_DATA_MODE[iprof, j] to 'D' and sets _ADJUSTED_QC = '4'
        wherever raw data exist ('9' where raw is missing, ' ' where blank padding).
-2. Recomputes DATA_MODE[iprof] = max(PARAMETER_DATA_MODE[iprof, :]) across every profile so
-       DATA_MODE[i] / PARAMETER_DATA_MODE[i, :] can NEVER be 'D'/'R'.
+    2. Recomputes DATA_MODE[iprof] = max(PARAMETER_DATA_MODE[iprof, :]) across every profile.
     """
     if "STATION_PARAMETERS" not in bgc_file.variables or "PARAMETER_DATA_MODE" not in bgc_file.variables:
         return
@@ -749,9 +840,8 @@ def sync_data_mode_with_parameter_modes(bgc_file, WMOfloatid=None):
                     break
 
         if not any_d_in_file:
-            preferred_targets = ["NITRATE", "PH_IN_SITU_TOTAL"]
             promoted = False
-            for target_p in preferred_targets:
+            for target_p in DMQC_TARGET_PARAMS:
                 for iprof in range(n_prof):
                     param_mat = bgc_file.variables["STATION_PARAMETERS"][iprof]
                     for j in range(n_param):
@@ -849,7 +939,7 @@ def get_profile_qc_grade(qc_array, parameter_present=True):
 
 def get_pres_and_qc_for_profile(ds, iprof):
     """
-    Retrieves pressure and pressure QC for profile `iprof`.
+    Read-only retrieval of pressure and pressure QC for profile `iprof`.
     Merges PRES_ADJUSTED with raw PRES level-by-level (falling back to PRES wherever
     PRES_ADJUSTED is 99999.0/NaN) so deep BGC levels below the adjusted CTD grid still
     receive their valid pressure values.
@@ -898,7 +988,7 @@ def match_csv_row_by_pres(cycle_df, nc_pres, val_csv_col=None):
     if cycle_df.empty or is_missing_value(nc_pres):
         return None
 
-    # Prefer rows where the target parameter column (e.g., PH_IN_SITU_TOTAL_FINAL or NITRATE_FINAL) is not NaN/missing
+    # Prefer rows where the target parameter column (PH_IN_SITU_TOTAL_FINAL or NITRATE_FINAL) is not NaN/missing
     search_df = cycle_df
     if val_csv_col and val_csv_col in cycle_df.columns:
         param_vals = pd.to_numeric(cycle_df[val_csv_col], errors="coerce")
@@ -953,8 +1043,8 @@ def _write_param_from_csv(
 ):
     """
     Core writer that populates <PARAM>_ADJUSTED, <PARAM>_ADJUSTED_QC, and <PARAM>_ADJUSTED_ERROR
-    from NITRATE_FINAL / PH_IN_SITU_TOTAL_FINAL and NITRATE_FINAL_QC / PH_IN_SITU_TOTAL_FINAL_QC
-    in the input CSV across all active levels of <PARAM>. Enforces Argo GDAC & BGC QC Manual rules.
+    ONLY for NITRATE and PH_IN_SITU_TOTAL from NITRATE_FINAL / PH_IN_SITU_TOTAL_FINAL and
+    NITRATE_FINAL_QC / PH_IN_SITU_TOTAL_FINAL_QC in the input CSV.
     """
     if iprof is None or adj_var_name not in ds.variables:
         return 0
@@ -1070,11 +1160,12 @@ def _write_param_from_csv(
     return written_count
 
 
-def write_scientific_calib_nitrate_ph(bgc_file, WMOfloatid, idx_profile, df_bio):
+def write_scientific_calib_nitrate_ph_in_situ_total(bgc_file, WMOfloatid, idx_profile, df_bio, detected_ph_in_situ_total_profs=None):
     """
     Populates SCIENTIFIC_CALIB_COMMENT, SCIENTIFIC_CALIB_EQUATION,
-    SCIENTIFIC_CALIB_COEFFICIENT, and SCIENTIFIC_CALIB_DATE for NITRATE and
+    SCIENTIFIC_CALIB_COEFFICIENT, and SCIENTIFIC_CALIB_DATE ONLY for NITRATE and
     PH_IN_SITU_TOTAL using the per-cycle SAGE v2 parameters from the input CSV.
+    Leaves calibration records for DOXY, CHLA, BBP700, and CHLA_FLUORESCENCE untouched.
     """
     cycle_df = df_bio.loc[df_bio["CYCLE_NUMBER"] == idx_profile]
 
@@ -1097,28 +1188,44 @@ def write_scientific_calib_nitrate_ph(bgc_file, WMOfloatid, idx_profile, df_bio)
         equation_nit = scientific_calibration_equation_NITRATE
         coef_nit = f"NITRATE_GAIN = {n_gain}, NITRATE_OFFSET = {n_off}, NITRATE_DRIFT = {n_drift}"
 
-    # --- Evaluate pH calibration status ---
-    is_broken_ph = is_broken_ph_sensor_float(WMOfloatid, idx_profile) or cycle_df.empty
-    ph_qc_col = next(
-        (c for c in ["PH_IN_SITU_TOTAL_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_QC", "PH_FINAL_QC"] if c in cycle_df.columns),
+    # --- Evaluate PH_IN_SITU_TOTAL calibration status ---
+    is_broken_ph_in_situ_total = is_broken_ph_in_situ_total_sensor_float(WMOfloatid, idx_profile) or cycle_df.empty
+    ph_in_situ_total_qc_col = next(
+        (c for c in ["PH_IN_SITU_TOTAL_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_QC"] if c in cycle_df.columns),
         None,
     )
-    if not is_broken_ph and ph_qc_col is not None:
-        qcs_ph = pd.to_numeric(cycle_df[ph_qc_col], errors="coerce").dropna().astype(int)
-        if qcs_ph.empty or (qcs_ph.isin([4, 9])).all():
-            is_broken_ph = True
+    if not is_broken_ph_in_situ_total and ph_in_situ_total_qc_col is not None:
+        qcs_ph_in_situ_total = pd.to_numeric(cycle_df[ph_in_situ_total_qc_col], errors="coerce").dropna().astype(int)
+        if qcs_ph_in_situ_total.empty or (qcs_ph_in_situ_total.isin([4, 9])).all():
+            is_broken_ph_in_situ_total = True
 
-    if is_broken_ph:
-        comment_ph = scientific_calibration_comment_BROKEN
-        equation_ph = scientific_calibration_equation_BROKEN
-        coef_ph = scientific_calibration_coefficient_BROKEN
+    if is_broken_ph_in_situ_total:
+        comment_ph_in_situ_total = scientific_calibration_comment_BROKEN
+        equation_ph_in_situ_total = scientific_calibration_equation_BROKEN
+        coef_ph_in_situ_total = scientific_calibration_coefficient_BROKEN
     else:
-        p_gain = cycle_df["PH_GAIN"].dropna().iloc[0] if ("PH_GAIN" in cycle_df.columns and not cycle_df["PH_GAIN"].dropna().empty) else 1.0
-        p_off = cycle_df["PH_OFFSET"].dropna().iloc[0] if ("PH_OFFSET" in cycle_df.columns and not cycle_df["PH_OFFSET"].dropna().empty) else 0.0
-        p_drift = cycle_df["PH_DRIFT"].dropna().iloc[0] if ("PH_DRIFT" in cycle_df.columns and not cycle_df["PH_DRIFT"].dropna().empty) else 0.0
-        comment_ph = scientific_calibration_comment_PH
-        equation_ph = scientific_calibration_equation_PH
-        coef_ph = f"PH_GAIN = {p_gain}, PH_OFFSET = {p_off}, PH_DRIFT = {p_drift}"
+        p_gain = (
+            cycle_df["PH_IN_SITU_TOTAL_GAIN"].dropna().iloc[0]
+            if ("PH_IN_SITU_TOTAL_GAIN" in cycle_df.columns and not cycle_df["PH_IN_SITU_TOTAL_GAIN"].dropna().empty)
+            else 1.0
+        )
+        p_off = (
+            cycle_df["PH_IN_SITU_TOTAL_OFFSET"].dropna().iloc[0]
+            if ("PH_IN_SITU_TOTAL_OFFSET" in cycle_df.columns and not cycle_df["PH_IN_SITU_TOTAL_OFFSET"].dropna().empty)
+            else 0.0
+        )
+        p_drift = (
+            cycle_df["PH_IN_SITU_TOTAL_DRIFT"].dropna().iloc[0]
+            if ("PH_IN_SITU_TOTAL_DRIFT" in cycle_df.columns and not cycle_df["PH_IN_SITU_TOTAL_DRIFT"].dropna().empty)
+            else 0.0
+        )
+        comment_ph_in_situ_total = scientific_calibration_comment_PH_IN_SITU_TOTAL
+        equation_ph_in_situ_total = scientific_calibration_equation_PH_IN_SITU_TOTAL
+        coef_ph_in_situ_total = (
+            f"PH_IN_SITU_TOTAL_GAIN = {p_gain}, "
+            f"PH_IN_SITU_TOTAL_OFFSET = {p_off}, "
+            f"PH_IN_SITU_TOTAL_DRIFT = {p_drift}"
+        )
 
     UTCcurrent = datetime.datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     str256_len = bgc_file.dimensions["STRING256"].size
@@ -1127,9 +1234,15 @@ def write_scientific_calib_nitrate_ph(bgc_file, WMOfloatid, idx_profile, df_bio)
     SciCalEquArray_NIT = nc.stringtochar(np.array(equation_nit.ljust(str256_len)[:str256_len], dtype=f"S{str256_len}"))
     SciCalCoeArray_NIT = nc.stringtochar(np.array(coef_nit.ljust(str256_len)[:str256_len], dtype=f"S{str256_len}"))
 
-    SciCalComArray_PH = nc.stringtochar(np.array(comment_ph.ljust(str256_len)[:str256_len], dtype=f"S{str256_len}"))
-    SciCalEquArray_PH = nc.stringtochar(np.array(equation_ph.ljust(str256_len)[:str256_len], dtype=f"S{str256_len}"))
-    SciCalCoeArray_PH = nc.stringtochar(np.array(coef_ph.ljust(str256_len)[:str256_len], dtype=f"S{str256_len}"))
+    SciCalComArray_PH_IN_SITU_TOTAL = nc.stringtochar(
+        np.array(comment_ph_in_situ_total.ljust(str256_len)[:str256_len], dtype=f"S{str256_len}")
+    )
+    SciCalEquArray_PH_IN_SITU_TOTAL = nc.stringtochar(
+        np.array(equation_ph_in_situ_total.ljust(str256_len)[:str256_len], dtype=f"S{str256_len}")
+    )
+    SciCalCoeArray_PH_IN_SITU_TOTAL = nc.stringtochar(
+        np.array(coef_ph_in_situ_total.ljust(str256_len)[:str256_len], dtype=f"S{str256_len}")
+    )
 
     SciCalDateArray = nc.stringtochar(np.array(UTCcurrent, dtype="S14"))
 
@@ -1137,7 +1250,9 @@ def write_scientific_calib_nitrate_ph(bgc_file, WMOfloatid, idx_profile, df_bio)
     n_param_size = bgc_file.dimensions["N_PARAM"].size
 
     profs_nit = set(get_profiles_for_parameter(bgc_file, "NITRATE"))
-    profs_ph = set(get_profiles_for_parameter(bgc_file, "PH_IN_SITU_TOTAL"))
+    profs_ph_in_situ_total = set(
+        get_profiles_for_parameter(bgc_file, "PH_IN_SITU_TOTAL", fallback_profs=detected_ph_in_situ_total_profs)
+    )
 
     for iprof_idx in range(n_prof_size):
         station_params = bgc_file.variables["STATION_PARAMETERS"][iprof_idx]
@@ -1157,11 +1272,11 @@ def write_scientific_calib_nitrate_ph(bgc_file, WMOfloatid, idx_profile, df_bio)
                     bgc_file.variables["SCIENTIFIC_CALIB_EQUATION"][iprof_idx, 0, j, :] = SciCalEquArray_NIT
                     bgc_file.variables["SCIENTIFIC_CALIB_COEFFICIENT"][iprof_idx, 0, j, :] = SciCalCoeArray_NIT
                     bgc_file.variables["SCIENTIFIC_CALIB_DATE"][iprof_idx, 0, j, :] = SciCalDateArray
-            elif param_str == "PH_IN_SITU_TOTAL" and iprof_idx in profs_ph:
+            elif param_str == "PH_IN_SITU_TOTAL" and iprof_idx in profs_ph_in_situ_total:
                 if get_param_data_mode(bgc_file, iprof_idx, "PH_IN_SITU_TOTAL") in ["D", "A"]:
-                    bgc_file.variables["SCIENTIFIC_CALIB_COMMENT"][iprof_idx, 0, j, :] = SciCalComArray_PH
-                    bgc_file.variables["SCIENTIFIC_CALIB_EQUATION"][iprof_idx, 0, j, :] = SciCalEquArray_PH
-                    bgc_file.variables["SCIENTIFIC_CALIB_COEFFICIENT"][iprof_idx, 0, j, :] = SciCalCoeArray_PH
+                    bgc_file.variables["SCIENTIFIC_CALIB_COMMENT"][iprof_idx, 0, j, :] = SciCalComArray_PH_IN_SITU_TOTAL
+                    bgc_file.variables["SCIENTIFIC_CALIB_EQUATION"][iprof_idx, 0, j, :] = SciCalEquArray_PH_IN_SITU_TOTAL
+                    bgc_file.variables["SCIENTIFIC_CALIB_COEFFICIENT"][iprof_idx, 0, j, :] = SciCalCoeArray_PH_IN_SITU_TOTAL
                     bgc_file.variables["SCIENTIFIC_CALIB_DATE"][iprof_idx, 0, j, :] = SciCalDateArray
 
 
@@ -1175,7 +1290,10 @@ def write_NITRATE_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
     cycle_df = df_bio.loc[df_bio["CYCLE_NUMBER"] == idx_profile]
     nit_csv_col = next((c for c in ["NITRATE_FINAL", "NITRATE_ADJUSTED"] if c in df_bio.columns), None)
     nit_qc_csv_col = next((c for c in ["NITRATE_FINAL_QC", "NITRATE_ADJUSTED_QC"] if c in df_bio.columns), None)
-    nit_err_csv_col = "NITRATE_ADJUSTED_ERROR" if "NITRATE_ADJUSTED_ERROR" in df_bio.columns else None
+    nit_err_csv_col = next(
+        (c for c in ["NITRATE_ADJUSTED_ERROR", "NITRATE_FINAL_ERROR"] if c in df_bio.columns),
+        None,
+    )
 
     if nit_csv_col is None:
         print(f"[{WMOfloatid}] Warning: No NITRATE_FINAL column found in CSV. Columns: {list(df_bio.columns)}")
@@ -1200,101 +1318,100 @@ def write_NITRATE_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
         )
 
 
-def write_PH_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
+def write_PH_IN_SITU_TOTAL_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio, detected_ph_in_situ_total_profs=None):
     """
     Populates PH_IN_SITU_TOTAL_ADJUSTED from PH_IN_SITU_TOTAL_FINAL and
-    PH_IN_SITU_TOTAL_ADJUSTED_QC from PH_IN_SITU_TOTAL_FINAL_QC in the exact
-    N_PROF index (or indices) where PH_IN_SITU_TOTAL resides.
+    PH_IN_SITU_TOTAL_ADJUSTED_QC from PH_IN_SITU_TOTAL_FINAL_QC in the detected
+    N_PROF slice(s) for this float.
     """
     if "PH_IN_SITU_TOTAL_ADJUSTED" not in bgc_file.variables:
         print(f"[{WMOfloatid}] Cycle {idx_profile:03d}: PH_IN_SITU_TOTAL_ADJUSTED not found in NetCDF variables.")
         return
 
-    is_broken = is_broken_ph_sensor_float(WMOfloatid, idx_profile)
+    is_broken = is_broken_ph_in_situ_total_sensor_float(WMOfloatid, idx_profile)
     cycle_df = df_bio.loc[df_bio["CYCLE_NUMBER"] == idx_profile]
 
-    ph_csv_col = next(
-        (c for c in ["PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED", "PH_FINAL"] if c in df_bio.columns),
+    ph_in_situ_total_csv_col = next(
+        (c for c in ["PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED"] if c in df_bio.columns),
         None,
     )
-    ph_qc_csv_col = next(
-        (c for c in ["PH_IN_SITU_TOTAL_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_QC", "PH_FINAL_QC"] if c in df_bio.columns),
+    ph_in_situ_total_qc_csv_col = next(
+        (c for c in ["PH_IN_SITU_TOTAL_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_QC"] if c in df_bio.columns),
         None,
     )
-    ph_err_csv_col = next(
-        (c for c in ["PH_IN_SITU_TOTAL_ADJUSTED_ERROR", "PH_IN_SITU_TOTAL_FINAL_ERROR", "PH_FINAL_ERROR", "PH_ERROR"] if c in df_bio.columns),
+    ph_in_situ_total_err_csv_col = next(
+        (c for c in ["PH_IN_SITU_TOTAL_ADJUSTED_ERROR", "PH_IN_SITU_TOTAL_FINAL_ERROR"] if c in df_bio.columns),
         None,
     )
 
-    if ph_csv_col is None:
+    if ph_in_situ_total_csv_col is None:
         print(f"[{WMOfloatid}] Warning: No PH_IN_SITU_TOTAL_FINAL column found in CSV. Columns: {list(df_bio.columns)}")
         return
 
-    # Locate N_PROF via STATION_PARAMETERS + non-NaN data check
-    profs_ph = get_profiles_for_parameter(bgc_file, "PH_IN_SITU_TOTAL")
-    if not profs_ph:
-        print(
-            f"[{WMOfloatid}] Cycle {idx_profile:03d}: PH_IN_SITU_TOTAL not found in any N_PROF "
-            f"(neither STATION_PARAMETERS nor valid data)."
-        )
+    profs_ph_in_situ_total = get_profiles_for_parameter(
+        bgc_file, "PH_IN_SITU_TOTAL", fallback_profs=detected_ph_in_situ_total_profs
+    )
+    if not profs_ph_in_situ_total:
+        print(f"[{WMOfloatid}] Cycle {idx_profile:03d}: PH_IN_SITU_TOTAL_ADJUSTED not detected in any N_PROF.")
         return
 
-    for prof_ph in profs_ph:
-        mode = get_param_data_mode(bgc_file, prof_ph, "PH_IN_SITU_TOTAL")
+    for prof_ph_in_situ_total in profs_ph_in_situ_total:
+        mode = get_param_data_mode(bgc_file, prof_ph_in_situ_total, "PH_IN_SITU_TOTAL")
         if mode not in ["D", "A"]:
-            print(f"[{WMOfloatid}] Cycle {idx_profile:03d} (N_PROF={prof_ph}): Skipping PH write because mode={mode}.")
+            print(
+                f"[{WMOfloatid}] Cycle {idx_profile:03d} (N_PROF={prof_ph_in_situ_total}): "
+                f"Skipping PH_IN_SITU_TOTAL write because mode={mode}."
+            )
             continue
 
-        # Capture previous PH_IN_SITU_TOTAL_ADJUSTED values before replacing
-        old_arr = np.array(bgc_file.variables["PH_IN_SITU_TOTAL_ADJUSTED"][prof_ph, :], dtype="float32")
+        # Capture previous PH_IN_SITU_TOTAL_ADJUSTED values in N_PROF before replacing
+        old_arr = np.array(bgc_file.variables["PH_IN_SITU_TOTAL_ADJUSTED"][prof_ph_in_situ_total, :], dtype="float32")
         old_valid = old_arr[(~np.isnan(old_arr)) & (old_arr != MISSING_VAL) & (old_arr != 99999.0) & (old_arr != -99999.0)]
 
         _write_param_from_csv(
             ds=bgc_file,
-            iprof=prof_ph,
-            raw_candidates=["PH_IN_SITU_TOTAL", "PH"],
+            iprof=prof_ph_in_situ_total,
+            raw_candidates=["PH_IN_SITU_TOTAL"],
             adj_var_name="PH_IN_SITU_TOTAL_ADJUSTED",
             cycle_df=cycle_df,
-            val_csv_col=ph_csv_col,
-            qc_csv_col=ph_qc_csv_col,
-            err_csv_col=ph_err_csv_col,
-            default_err=PH_Adjusted_ERROR_est_default,
+            val_csv_col=ph_in_situ_total_csv_col,
+            qc_csv_col=ph_in_situ_total_qc_csv_col,
+            err_csv_col=ph_in_situ_total_err_csv_col,
+            default_err=PH_IN_SITU_TOTAL_Adjusted_ERROR_est_default,
             is_broken=is_broken,
             fallback_to_raw=False,
         )
 
-        # Verify new PH_IN_SITU_TOTAL_ADJUSTED values after replacing with PH_IN_SITU_TOTAL_FINAL
-        new_arr = np.array(bgc_file.variables["PH_IN_SITU_TOTAL_ADJUSTED"][prof_ph, :], dtype="float32")
+        # Verify new PH_IN_SITU_TOTAL_ADJUSTED values in N_PROF after replacing with PH_IN_SITU_TOTAL_FINAL
+        new_arr = np.array(bgc_file.variables["PH_IN_SITU_TOTAL_ADJUSTED"][prof_ph_in_situ_total, :], dtype="float32")
         new_valid = new_arr[(~np.isnan(new_arr)) & (new_arr != MISSING_VAL) & (new_arr != 99999.0) & (new_arr != -99999.0)]
 
         old_range = f"{old_valid.min():.4f}..{old_valid.max():.4f} (n={len(old_valid)})" if len(old_valid) > 0 else "empty (n=0)"
         new_range = f"{new_valid.min():.4f}..{new_valid.max():.4f} (n={len(new_valid)})" if len(new_valid) > 0 else "empty (n=0)"
         print(
-            f"[{WMOfloatid}] Cycle {idx_profile:03d} (N_PROF={prof_ph}): Updated PH_IN_SITU_TOTAL_ADJUSTED "
-            f"[{old_range}] -> from CSV '{ph_csv_col}' [{new_range}] | broken={is_broken}"
+            f"[{WMOfloatid}] Cycle {idx_profile:03d} (N_PROF={prof_ph_in_situ_total}): Updated PH_IN_SITU_TOTAL_ADJUSTED "
+            f"[{old_range}] -> from CSV '{ph_in_situ_total_csv_col}' [{new_range}] | broken={is_broken}"
         )
 
 
 def update_profile_qc_grades(bgc_file, WMOfloatid=None):
     """
-    Computes PROFILE_<PARAM>_QC independently for EACH iprof in N_PROF using that
-    profile's own <PARAM>_ADJUSTED_QC[iprof, :] (if mode in D/A) or <PARAM>_QC[iprof, :] (if mode R).
+    Computes PROFILE_<PARAM>_QC independently for EACH iprof in N_PROF ONLY for
+    NITRATE and PH_IN_SITU_TOTAL (leaving PROFILE_CHLA_QC, PROFILE_DOXY_QC,
+    PROFILE_BBP700_QC, PROFILE_CHLA_FLUORESCENCE_QC, etc. untouched).
     """
     bgc_file.set_auto_mask(False)
     try:
         n_prof = bgc_file.dimensions["N_PROF"].size
 
-        for var_name in list(bgc_file.variables.keys()):
-            if not var_name.startswith("PROFILE_") or not var_name.endswith("_QC"):
-                continue
-
-            param_base = var_name[8:-3]
-            if param_base not in ["NITRATE", "PH_IN_SITU_TOTAL", "PH", "PRES"]:
+        for param_base in DMQC_TARGET_PARAMS:
+            var_name = f"PROFILE_{param_base}_QC"
+            if var_name not in bgc_file.variables:
                 continue
 
             matching_profs = set(get_profiles_for_parameter(bgc_file, param_base))
             adj_qc_name = f"{param_base}_ADJUSTED_QC"
-            raw_qc_name = "PRES_QC" if param_base == "PRES" else f"{param_base}_QC"
+            raw_qc_name = f"{param_base}_QC"
 
             for iprof in range(n_prof):
                 if matching_profs and iprof not in matching_profs:
@@ -1323,6 +1440,7 @@ def update_profile_qc_grades(bgc_file, WMOfloatid=None):
 
 
 def add_missing_valid_range_attributes(bgc_file):
+    """Adds missing valid_min / valid_max attributes strictly for NITRATE and PH_IN_SITU_TOTAL variables."""
     for var_name, (vmin, vmax) in ARGO_VALID_RANGES.items():
         if var_name in bgc_file.variables:
             var = bgc_file.variables[var_name]
@@ -1333,9 +1451,10 @@ def add_missing_valid_range_attributes(bgc_file):
 
 
 def remove_forbidden_attributes(bgc_file):
+    """Removes forbidden valid_min / valid_max strictly on NITRATE_* and PH_IN_SITU_TOTAL_* error/QC variables."""
     forbidden_attrs = ["valid_min", "valid_max"]
     for var_name, var in bgc_file.variables.items():
-        if var_name not in ARGO_VALID_RANGES:
+        if var_name.startswith(FORBIDDEN_ATTR_TARGET_PREFIXES) and var_name not in ARGO_VALID_RANGES:
             for attr in forbidden_attrs:
                 if attr in var.ncattrs():
                     var.delncattr(attr)
@@ -1343,10 +1462,10 @@ def remove_forbidden_attributes(bgc_file):
 
 def standardize_missing_data_and_qc(ds):
     """
-    Enforces BGC-Argo Data Management & GDAC format checker rules across ALL N_PROF profiles:
+    Enforces BGC-Argo Data Management & GDAC format checker rules across ALL N_PROF profiles
+    STRICTLY for NITRATE and PH_IN_SITU_TOTAL:
         <PARAM> / <PARAM>_QC -> <PARAM>_ADJUSTED / <PARAM>_ADJUSTED_QC / <PARAM>_ADJUSTED_ERROR
-    Runs with ds.set_auto_mask(False) so single-character |S1 flags ('4', '9', ' ') are never
-    masked or lost during NetCDF4 read/write operations.
+    Does NOT modify DOXY, CHLA, CHLA_FLUORESCENCE, BBP700, or any other sensor variables.
     """
     ds.set_auto_mask(False)
     try:
@@ -1354,27 +1473,21 @@ def standardize_missing_data_and_qc(ds):
         n_levels = ds.dimensions["N_LEVELS"].size
         prof_param_map = {iprof: get_station_parameters_for_profile(ds, iprof) for iprof in range(n_prof)}
 
-        # Pass 1: Standardize _ADJUSTED_QC flags using raw <PARAM> and numeric <PARAM>_ADJUSTED
-        for v_name in ds.variables.keys():
-            if "_ADJUSTED" not in v_name or v_name.startswith("PRES_ADJUSTED") or not v_name.endswith("_ADJUSTED_QC"):
+        # Pass 1: Standardize _ADJUSTED_QC flags ONLY for NITRATE and PH_IN_SITU_TOTAL
+        for base_param in DMQC_TARGET_PARAMS:
+            v_name = f"{base_param}_ADJUSTED_QC"
+            if v_name not in ds.variables:
                 continue
 
             var = ds.variables[v_name]
             if var.ndim != 2:
                 continue
 
-            base_param = v_name.replace("_ADJUSTED_QC", "")
             raw_candidates = [base_param]
-            if base_param in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]:
-                raw_candidates = [base_param, "FLUORESCENCE_CHLA", "CHLA_FLUORESCENCE"]
-
             adj_num_name = f"{base_param}_ADJUSTED"
 
             for iprof in range(n_prof):
-                param_in_prof = (
-                    base_param in prof_param_map[iprof]
-                    or any(p.startswith(base_param) for p in prof_param_map[iprof])
-                )
+                param_in_prof = base_param in prof_param_map[iprof]
                 if not param_in_prof:
                     var[iprof, :] = np.full((n_levels,), b" " if var.dtype.kind == "S" else " ", dtype=var.dtype)
                     continue
@@ -1421,65 +1534,56 @@ def standardize_missing_data_and_qc(ds):
 
                 var[iprof, :] = out_qc
 
-        # Pass 2: Standardize numeric _ADJUSTED and _ADJUSTED_ERROR arrays to match finalized _ADJUSTED_QC
-        for v_name in ds.variables.keys():
-            if "_ADJUSTED" not in v_name or v_name.startswith("PRES_ADJUSTED"):
-                continue
-            if v_name.endswith("_ADJUSTED_QC"):
-                continue
-
-            var = ds.variables[v_name]
-            if var.ndim != 2 or var.dtype.kind not in ["f", "i"]:
-                continue
-
-            base_param = v_name.replace("_ADJUSTED_ERROR", "").replace("_ADJUSTED", "")
+        # Pass 2: Standardize numeric _ADJUSTED and _ADJUSTED_ERROR arrays ONLY for NITRATE and PH_IN_SITU_TOTAL
+        for base_param in DMQC_TARGET_PARAMS:
             raw_candidates = [base_param]
-            if base_param in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]:
-                raw_candidates = [base_param, "FLUORESCENCE_CHLA", "CHLA_FLUORESCENCE"]
-
-            fill_val = getattr(var, "_FillValue", MISSING_VAL)
             adj_qc_name = f"{base_param}_ADJUSTED_QC"
             has_adj_qc = adj_qc_name in ds.variables
 
-            for iprof in range(n_prof):
-                param_in_prof = (
-                    base_param in prof_param_map[iprof]
-                    or any(p.startswith(base_param) for p in prof_param_map[iprof])
-                )
-                if not param_in_prof:
-                    var[iprof, :] = np.full((n_levels,), np.float32(fill_val), dtype="float32")
+            for suffix in ("_ADJUSTED", "_ADJUSTED_ERROR"):
+                v_name = f"{base_param}{suffix}"
+                if v_name not in ds.variables:
                     continue
 
-                mode = get_param_data_mode(ds, iprof, base_param)
-                if mode not in ["D", "A"]:
-                    var[iprof, :] = np.full((n_levels,), np.float32(fill_val), dtype="float32")
+                var = ds.variables[v_name]
+                if var.ndim != 2 or var.dtype.kind not in ["f", "i"]:
                     continue
 
-                data_slice = np.array(var[iprof, :], dtype="float32", copy=True)
+                fill_val = getattr(var, "_FillValue", MISSING_VAL)
 
-                qc_slice = None
-                if has_adj_qc:
-                    qc_slice = np.array(ds.variables[adj_qc_name][iprof, :], copy=True)
-
-                for k in range(n_levels):
-                    raw_val, raw_qc = _get_raw_val_and_qc(ds, raw_candidates, iprof, k)
-                    raw_missing = np.isnan(raw_val) or raw_qc.strip() in ["", "9"]
-
-                    val = data_slice[k]
-                    qc_char = _decode_qc_char(qc_slice[k]).strip() if qc_slice is not None else ""
-                    val_is_valid = (not is_missing_value(val)) and (val != fill_val)
-
-                    if raw_qc == " " and raw_missing and not val_is_valid:
-                        data_slice[k] = np.float32(fill_val)
+                for iprof in range(n_prof):
+                    param_in_prof = base_param in prof_param_map[iprof]
+                    if not param_in_prof:
+                        var[iprof, :] = np.full((n_levels,), np.float32(fill_val), dtype="float32")
                         continue
 
-                    if (
-                        qc_char in ["4", "9", ""]
-                        or not val_is_valid
-                    ):
-                        data_slice[k] = np.float32(MISSING_VAL)
+                    mode = get_param_data_mode(ds, iprof, base_param)
+                    if mode not in ["D", "A"]:
+                        var[iprof, :] = np.full((n_levels,), np.float32(fill_val), dtype="float32")
+                        continue
 
-                var[iprof, :] = data_slice
+                    data_slice = np.array(var[iprof, :], dtype="float32", copy=True)
+
+                    qc_slice = None
+                    if has_adj_qc:
+                        qc_slice = np.array(ds.variables[adj_qc_name][iprof, :], copy=True)
+
+                    for k in range(n_levels):
+                        raw_val, raw_qc = _get_raw_val_and_qc(ds, raw_candidates, iprof, k)
+                        raw_missing = np.isnan(raw_val) or raw_qc.strip() in ["", "9"]
+
+                        val = data_slice[k]
+                        qc_char = _decode_qc_char(qc_slice[k]).strip() if qc_slice is not None else ""
+                        val_is_valid = (not is_missing_value(val)) and (val != fill_val)
+
+                        if raw_qc == " " and raw_missing and not val_is_valid:
+                            data_slice[k] = np.float32(fill_val)
+                            continue
+
+                        if qc_char in ["4", "9", ""] or not val_is_valid:
+                            data_slice[k] = np.float32(MISSING_VAL)
+
+                    var[iprof, :] = data_slice
 
         ds.sync()
     finally:
@@ -1526,9 +1630,42 @@ def organize_b_files(bd_files, br_files):
     return sorted_b_files
 
 
-def update_history_entry(nc_ds, dct, iprof_idx):
-    hix = nc_ds.dimensions["N_HISTORY"].size
-    target_hix = max(0, hix - 1)
+def append_history_entry(nc_ds, dct, iprof_idx):
+    """
+    Appends a new HISTORY_* entry at a fresh N_HISTORY index for `iprof_idx`
+    (if N_HISTORY is unlimited) or writes into the first unused slot for `iprof_idx`,
+    avoiding overwrites of existing DOXY / CHLA / BBP700 history entries.
+    """
+    if "N_HISTORY" not in nc_ds.dimensions:
+        return
+
+    h_dim = nc_ds.dimensions["N_HISTORY"]
+    cur_h_size = h_dim.size
+
+    # Find first empty history slot for this specific iprof_idx
+    target_hix = None
+    if "HISTORY_INSTITUTION" in nc_ds.variables and cur_h_size > 0:
+        h_inst = nc_ds.variables["HISTORY_INSTITUTION"]
+        for h_i in range(cur_h_size):
+            s = _decode_char_array_to_str(h_inst[h_i, iprof_idx, :])
+            if not s:
+                target_hix = h_i
+                break
+
+    if target_hix is None:
+        if h_dim.isunlimited():
+            target_hix = cur_h_size
+            # Initialize new N_HISTORY slice across all N_PROF with blanks first
+            n_prof = nc_ds.dimensions["N_PROF"].size
+            for vname, var in nc_ds.variables.items():
+                if vname.startswith("HISTORY_") and "N_HISTORY" in var.dimensions and var.dtype.kind == "S":
+                    char_len = nc_ds.dimensions[var.dimensions[-1]].size
+                    blank_arr = nc.stringtochar(np.array(" " * char_len, dtype=f"S{char_len}"))
+                    for p_i in range(n_prof):
+                        var[target_hix, p_i, :] = blank_arr
+        else:
+            target_hix = max(0, cur_h_size - 1)
+
     for name, value in dct.items():
         if name in nc_ds.variables:
             char_len = nc_ds.dimensions[nc_ds[name].dimensions[-1]].size
@@ -1537,14 +1674,20 @@ def update_history_entry(nc_ds, dct, iprof_idx):
             nc_ds[name][target_hix, iprof_idx, :] = nc.stringtochar(char_arr)
 
 
-def write_history_metadata(bgc_file, profs_nit, profs_ph, WMOfloatid=None):
-    bgc_file.history = datetime.datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ creation")
+def write_history_metadata(bgc_file, profs_nit, profs_ph_in_situ_total, WMOfloatid=None):
+    """
+    Appends DMQC history records strictly to the N_PROF profiles containing NITRATE
+    and PH_IN_SITU_TOTAL without touching history records of other parameters/profiles.
+    """
+    existing_hist = getattr(bgc_file, "history", "")
+    new_hist_entry = datetime.datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ NITRATE/PH_IN_SITU_TOTAL DMQC")
+    bgc_file.history = f"{existing_hist}; {new_hist_entry}".strip("; ")
     bgc_file.setncattr("comment_dmqc_operator", comment_dmqc_operator_bgc)
 
     UTCcurrent = datetime.datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
 
-    for iprof_n in (profs_nit if profs_nit else [0]):
-        update_history_entry(
+    for iprof_n in (profs_nit or []):
+        append_history_entry(
             bgc_file,
             {
                 "HISTORY_INSTITUTION": history_institution,
@@ -1559,8 +1702,8 @@ def write_history_metadata(bgc_file, profs_nit, profs_ph, WMOfloatid=None):
             iprof_n,
         )
 
-    for iprof_p in (profs_ph if profs_ph else [0]):
-        update_history_entry(
+    for iprof_p in (profs_ph_in_situ_total or []):
+        append_history_entry(
             bgc_file,
             {
                 "HISTORY_INSTITUTION": history_institution,
@@ -1580,15 +1723,14 @@ def write_history_metadata(bgc_file, profs_nit, profs_ph, WMOfloatid=None):
 
 
 # ==============================================================================
-# SECTION 2.5: Mode-Aware Missing Data & Blank Alignment Auditor
+# SECTION 2.5: Mode-Aware Missing Data Auditor & Untouched BGC Sensor Verifier
 # ==============================================================================
 
 def check_bd_missing_data_mismatches(processed_bd_files, WMOfloatid):
     """
     Audits final BD NetCDF files across ALL N_PROF profiles according to Argo User's Manual
-    & BGC QC Manual rules for <PARAM> in [NITRATE, PH_IN_SITU_TOTAL].
+    & BGC QC Manual rules strictly for NITRATE and PH_IN_SITU_TOTAL.
     """
-    target_params = ["NITRATE", "PH_IN_SITU_TOTAL"]
     mismatches = []
 
     def get_slice(ds, v_name, iprof):
@@ -1605,7 +1747,7 @@ def check_bd_missing_data_mismatches(processed_bd_files, WMOfloatid):
             cycle_num = int(fpath[-6:-3])
             n_levels = ds.dimensions["N_LEVELS"].size
 
-            for param_base in target_params:
+            for param_base in DMQC_TARGET_PARAMS:
                 matching_profs = get_profiles_for_parameter(ds, param_base)
                 if not matching_profs:
                     continue
@@ -1730,8 +1872,209 @@ def check_bd_missing_data_mismatches(processed_bd_files, WMOfloatid):
     return df_mismatches
 
 
+def verify_untouched_bgc_variables(input_b_files, output_bd_files, WMOfloatid):
+    """
+    Diagnostic audit comparing original input B-files against finalized output BD-files
+    to confirm DOXY, CHLA, BBP700, CHLA_FLUORESCENCE / FLUORESCENCE_CHLA variables,
+    PROFILE_*_QC flags, variable attributes, PARAMETER_DATA_MODE, and SCIENTIFIC_CALIB_*
+    entries were not modified.
+    """
+    in_by_cycle = {get_profile_cycle(f): f for f in input_b_files}
+    out_by_cycle = {get_profile_cycle(f): f for f in output_bd_files}
+    common_cycles = sorted(set(in_by_cycle.keys()) & set(out_by_cycle.keys()))
+
+    diffs = []
+    checked_vars_seen = set()
+
+    for cyc in common_cycles:
+        in_path = in_by_cycle[cyc]
+        out_path = out_by_cycle[cyc]
+
+        try:
+            with nc.Dataset(in_path, "r") as ds_in, nc.Dataset(out_path, "r") as ds_out:
+                ds_in.set_auto_mask(False)
+                ds_out.set_auto_mask(False)
+
+                # 1. Compare all DOXY / CHLA / BBP700 / FLUORESCENCE_CHLA data, QC, error, and PROFILE_*_QC arrays & attributes
+                untouched_vars = [
+                    v for v in ds_in.variables.keys()
+                    if v.startswith(UNTOUCHED_BGC_PREFIXES)
+                ]
+
+                for vname in untouched_vars:
+                    checked_vars_seen.add(vname)
+                    if vname not in ds_out.variables:
+                        diffs.append({
+                            "WMO": WMOfloatid,
+                            "CYCLE": cyc,
+                            "VARIABLE": vname,
+                            "CHECK_TYPE": "VARIABLE_PRESENCE",
+                            "DETAIL": "Variable present in input B-file but missing in output BD-file",
+                        })
+                        continue
+
+                    vin = ds_in.variables[vname]
+                    vout = ds_out.variables[vname]
+                    vin.set_auto_mask(False)
+                    vout.set_auto_mask(False)
+
+                    # Compare attributes
+                    in_attrs = {a: vin.getncattr(a) for a in vin.ncattrs()}
+                    out_attrs = {a: vout.getncattr(a) for a in vout.ncattrs()}
+                    if set(in_attrs.keys()) != set(out_attrs.keys()):
+                        diffs.append({
+                            "WMO": WMOfloatid,
+                            "CYCLE": cyc,
+                            "VARIABLE": vname,
+                            "CHECK_TYPE": "ATTR_KEYS_DIFF",
+                            "DETAIL": f"in={sorted(in_attrs.keys())} vs out={sorted(out_attrs.keys())}",
+                        })
+                    else:
+                        for ak in in_attrs:
+                            av_in = in_attrs[ak]
+                            av_out = out_attrs[ak]
+                            if isinstance(av_in, np.ndarray) or isinstance(av_out, np.ndarray):
+                                eq = np.array_equal(av_in, av_out, equal_nan=True)
+                            elif isinstance(av_in, (float, np.floating)) and np.isnan(av_in):
+                                eq = isinstance(av_out, (float, np.floating)) and np.isnan(av_out)
+                            else:
+                                eq = (av_in == av_out)
+                            if not eq:
+                                diffs.append({
+                                    "WMO": WMOfloatid,
+                                    "CYCLE": cyc,
+                                    "VARIABLE": vname,
+                                    "CHECK_TYPE": f"ATTR_VAL_DIFF:{ak}",
+                                    "DETAIL": f"in={av_in!r} vs out={av_out!r}",
+                                })
+
+                    # Compare variable array values (byte-for-byte on |S1, NaN-aware exact equality on floats)
+                    arr_in = np.array(vin[:], copy=True)
+                    arr_out = np.array(vout[:], copy=True)
+
+                    if arr_in.shape != arr_out.shape:
+                        diffs.append({
+                            "WMO": WMOfloatid,
+                            "CYCLE": cyc,
+                            "VARIABLE": vname,
+                            "CHECK_TYPE": "SHAPE_DIFF",
+                            "DETAIL": f"in={arr_in.shape} vs out={arr_out.shape}",
+                        })
+                        continue
+
+                    if arr_in.dtype.kind in ["f", "i", "u"]:
+                        arrays_match = np.array_equal(arr_in, arr_out, equal_nan=True)
+                    else:
+                        arrays_match = np.array_equal(arr_in, arr_out)
+
+                    if not arrays_match:
+                        if arr_in.dtype.kind == "S" and arr_in.size <= 16:
+                            in_repr = [repr(_decode_qc_char(x)) for x in np.ravel(arr_in)]
+                            out_repr = [repr(_decode_qc_char(x)) for x in np.ravel(arr_out)]
+                            detail_str = f"in={in_repr} vs out={out_repr}"
+                        else:
+                            mismatch_cnt = int(np.sum(arr_in != arr_out))
+                            detail_str = f"{mismatch_cnt}/{arr_in.size} elements differ"
+                        diffs.append({
+                            "WMO": WMOfloatid,
+                            "CYCLE": cyc,
+                            "VARIABLE": vname,
+                            "CHECK_TYPE": "ARRAY_VALUES_DIFF",
+                            "DETAIL": detail_str,
+                        })
+
+                # 2. Compare PARAMETER_DATA_MODE and SCIENTIFIC_CALIB_* for DOXY, CHLA, BBP700, FLUORESCENCE_CHLA
+                if "STATION_PARAMETERS" in ds_in.variables and "STATION_PARAMETERS" in ds_out.variables:
+                    n_prof = min(ds_in.dimensions["N_PROF"].size, ds_out.dimensions["N_PROF"].size)
+                    sp_in = ds_in.variables["STATION_PARAMETERS"][:]
+                    sp_out = ds_out.variables["STATION_PARAMETERS"][:]
+
+                    for iprof in range(n_prof):
+                        in_map = {}
+                        for j_in in range(sp_in.shape[1]):
+                            p_in = _decode_char_array_to_str(sp_in[iprof, j_in])
+                            if p_in and p_in.startswith(UNTOUCHED_BGC_PREFIXES):
+                                in_map[p_in] = j_in
+
+                        out_map = {}
+                        for j_out in range(sp_out.shape[1]):
+                            p_out = _decode_char_array_to_str(sp_out[iprof, j_out])
+                            if p_out and p_out.startswith(UNTOUCHED_BGC_PREFIXES):
+                                out_map[p_out] = j_out
+
+                        for p_name, j_in in in_map.items():
+                            if p_name not in out_map:
+                                diffs.append({
+                                    "WMO": WMOfloatid,
+                                    "CYCLE": cyc,
+                                    "VARIABLE": f"STATION_PARAMETERS[N_PROF={iprof}]",
+                                    "CHECK_TYPE": "PARAM_DROPPED",
+                                    "DETAIL": f"{p_name} missing from output STATION_PARAMETERS",
+                                })
+                                continue
+
+                            j_out = out_map[p_name]
+
+                            # Check PARAMETER_DATA_MODE
+                            if "PARAMETER_DATA_MODE" in ds_in.variables and "PARAMETER_DATA_MODE" in ds_out.variables:
+                                m_in = _decode_qc_char(ds_in.variables["PARAMETER_DATA_MODE"][iprof, j_in])
+                                m_out = _decode_qc_char(ds_out.variables["PARAMETER_DATA_MODE"][iprof, j_out])
+                                if m_in != m_out:
+                                    diffs.append({
+                                        "WMO": WMOfloatid,
+                                        "CYCLE": cyc,
+                                        "VARIABLE": f"PARAMETER_DATA_MODE[N_PROF={iprof},{p_name}]",
+                                        "CHECK_TYPE": "PDM_DIFF",
+                                        "DETAIL": f"in={m_in!r} vs out={m_out!r}",
+                                    })
+
+                            # Check SCIENTIFIC_CALIB_* across N_CALIB
+                            for sc_var in (
+                                "SCIENTIFIC_CALIB_COMMENT",
+                                "SCIENTIFIC_CALIB_EQUATION",
+                                "SCIENTIFIC_CALIB_COEFFICIENT",
+                                "SCIENTIFIC_CALIB_DATE",
+                            ):
+                                if sc_var in ds_in.variables and sc_var in ds_out.variables:
+                                    n_cal = min(
+                                        ds_in.variables[sc_var].shape[1],
+                                        ds_out.variables[sc_var].shape[1],
+                                    )
+                                    for c_idx in range(n_cal):
+                                        s_in = _decode_char_array_to_str(ds_in.variables[sc_var][iprof, c_idx, j_in, :])
+                                        s_out = _decode_char_array_to_str(ds_out.variables[sc_var][iprof, c_idx, j_out, :])
+                                        if s_in != s_out:
+                                            diffs.append({
+                                                "WMO": WMOfloatid,
+                                                "CYCLE": cyc,
+                                                "VARIABLE": f"{sc_var}[N_PROF={iprof},N_CALIB={c_idx},{p_name}]",
+                                                "CHECK_TYPE": "SCI_CALIB_DIFF",
+                                                "DETAIL": f"in={s_in!r} vs out={s_out!r}",
+                                            })
+        except Exception:
+            traceback.print_exc()
+
+    df_diffs = pd.DataFrame(diffs)
+    if df_diffs.empty:
+        print(
+            f"[{WMOfloatid}] UNTOUCHED BGC AUDIT PASSED: 0 modifications across {len(common_cycles)} cycles "
+            f"for {sorted(checked_vars_seen)}"
+        )
+    else:
+        print(
+            f"\n[{WMOfloatid}] WARNING - UNTOUCHED BGC AUDIT FOUND {len(df_diffs)} DIFFERENCES "
+            f"across {df_diffs['CYCLE'].nunique()} cycles:"
+        )
+        for _, r in df_diffs.head(25).iterrows():
+            print(f"  Cycle {int(r['CYCLE']):03d} | {r['VARIABLE']} | {r['CHECK_TYPE']} | {r['DETAIL']}")
+        if len(df_diffs) > 25:
+            print(f"  ... ({len(df_diffs) - 25} additional differences written to audit CSV)")
+
+    return df_diffs
+
+
 # ==============================================================================
-# SECTION 3: Plotly DMQC Status Plot Generation
+# SECTION 3: Plotly DMQC Status Plot Generation (Strictly Read-Only Visualization)
 # ==============================================================================
 
 data_type_color_map = {
@@ -1777,6 +2120,102 @@ label_param_qc_color_map = {
     "Grade E (0-25% Good)": "#f46d43",
     "Grade F (0% Good)": "#d73027",
 }
+
+
+def _plot_get_candidate_var_bases(param_name):
+    if param_name in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]:
+        return ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]
+    return [param_name]
+
+
+def _plot_get_profiles_for_param(ds, param_name, fallback_profs=None):
+    """Finds ALL N_PROF slices containing param_name (for read-only plotting)."""
+    bases = _plot_get_candidate_var_bases(param_name)
+    n_prof = ds.dimensions["N_PROF"].size
+    profs = []
+
+    if "STATION_PARAMETERS" in ds.variables:
+        for iprof in range(n_prof):
+            prof_params = get_station_parameters_for_profile(ds, iprof)
+            if any(p in bases for p in prof_params):
+                profs.append(iprof)
+
+    for b in bases:
+        for vname in (f"{b}_ADJUSTED", b):
+            if vname in ds.variables:
+                var = ds.variables[vname]
+                fill_v = getattr(var, "_FillValue", MISSING_VAL)
+                if var.ndim > 1:
+                    for iprof in range(var.shape[0]):
+                        if iprof in profs:
+                            continue
+                        vals = np.array(var[iprof, :], dtype="float32")
+                        valid = (
+                            (~np.isnan(vals))
+                            & (vals != fill_v)
+                            & (vals != MISSING_VAL)
+                            & (vals != 99999.0)
+                            & (vals != -99999.0)
+                        )
+                        if valid.any():
+                            profs.append(iprof)
+
+    if not profs and fallback_profs:
+        profs = [i for i in fallback_profs if 0 <= i < n_prof]
+
+    return profs if profs else list(range(n_prof))
+
+
+def _plot_has_valid_measurements(ds, param_name, iprof):
+    """Read-only measurement presence check used ONLY for plotting."""
+    bases = _plot_get_candidate_var_bases(param_name)
+    candidates = []
+    for b in bases:
+        candidates.extend([b, f"{b}_ADJUSTED"])
+
+    for vname in candidates:
+        if vname in ds.variables:
+            var = ds.variables[vname]
+            fill_v = getattr(var, "_FillValue", MISSING_VAL)
+            p_slice = var[iprof, :] if var.ndim > 1 else var[:]
+            p_vals = np.array(p_slice, dtype="float32")
+            valid = (
+                (~np.isnan(p_vals))
+                & (p_vals != fill_v)
+                & (p_vals != MISSING_VAL)
+                & (p_vals != 99999.0)
+                & (p_vals != -99999.0)
+            )
+            if valid.any():
+                return True
+    return False
+
+
+def _plot_get_param_data_mode(ds, prof_candidates, param_name):
+    """Read-only mode lookup across all matching N_PROF slices for the DMQC status plot."""
+    if param_name == "PRES":
+        return "R"
+
+    bases = _plot_get_candidate_var_bases(param_name)
+    found_modes = []
+
+    if "STATION_PARAMETERS" in ds.variables and "PARAMETER_DATA_MODE" in ds.variables:
+        for iprof in prof_candidates:
+            station_params = ds.variables["STATION_PARAMETERS"][iprof]
+            pdm_array = ds.variables["PARAMETER_DATA_MODE"][iprof]
+            for j, p_bytes in enumerate(station_params):
+                p_str = "".join([
+                    (c.decode("utf-8", errors="ignore") if isinstance(c, (bytes, np.bytes_)) else str(c))
+                    for c in p_bytes
+                ]).strip()
+                if p_str in bases:
+                    mode_str = _decode_qc_char(pdm_array[j]).strip()
+                    if mode_str in VALID_DATA_MODES:
+                        found_modes.append(mode_str)
+
+    if found_modes:
+        return max(found_modes, key=lambda m: data_mode_rank_map.get(m, 0))
+    return "99999"
 
 
 def get_subsample_prof_idx(temp_list, n):
@@ -1937,10 +2376,6 @@ def add_param_QC_sp(fig, float_map_inst, PARAM, subplotNum, std_fig_width=1000):
             possible_qc_keys.append("PROFILE_FLUORESCENCE_CHLA_QC")
         elif PARAM == "FLUORESCENCE_CHLA":
             possible_qc_keys.append("PROFILE_CHLA_FLUORESCENCE_QC")
-        elif PARAM == "PH_IN_SITU_TOTAL":
-            possible_qc_keys.append("PROFILE_PH_QC")
-        elif PARAM == "PH":
-            possible_qc_keys.append("PROFILE_PH_IN_SITU_TOTAL_QC")
 
         profile_flag_QC = " "
         for key in possible_qc_keys:
@@ -1956,8 +2391,6 @@ def add_param_QC_sp(fig, float_map_inst, PARAM, subplotNum, std_fig_width=1000):
         possible_pdm_keys = [PARAM]
         if PARAM in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"]:
             possible_pdm_keys.extend(["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"])
-        elif PARAM in ["PH", "PH_IN_SITU_TOTAL"]:
-            possible_pdm_keys.extend(["PH_IN_SITU_TOTAL", "PH"])
 
         param_data_mode = "-99999"
         for key in possible_pdm_keys:
@@ -2132,7 +2565,7 @@ def update_layout_DMQC_STATUS(fig, float_map_inst, max_prof_depth, subplotList, 
 
     new_annotations = []
     for PARAM, subplotidx in zip(float_map_inst["param_list"], subplotList):
-        tempPARAM = "PH" if PARAM in ["PH_IN_SITU_TOTAL", "PH"] else ("FLUOR" if PARAM in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"] else PARAM)
+        tempPARAM = "FLUOR" if PARAM in ["CHLA_FLUORESCENCE", "FLUORESCENCE_CHLA"] else PARAM
         domain_center = sum(fig.layout[f"yaxis{subplotidx}"].domain) / 2
 
         new_annotations.extend([
@@ -2287,7 +2720,12 @@ def make_DMQC_STATUS_fig(float_map_inst, output_filepath=None, show_grid=True):
     return fig
 
 
-def generate_dmqc_status_plot(WMOfloatid, processed_bd_files, output_dir):
+def generate_dmqc_status_plot(WMOfloatid, processed_bd_files, output_dir, detected_ph_in_situ_total_profs=None):
+    """
+    Strictly read-only (mode='r', auto_mask=False) inspection of finalized BD files to
+    generate the multi-sensor DMQC Status Plot across all N_PROF slices.
+    DOXY, CHLA, BBP700, CHLA_FLUORESCENCE, TEMP, and PSAL are read solely for plotting.
+    """
     if not processed_bd_files:
         return
 
@@ -2304,17 +2742,22 @@ def generate_dmqc_status_plot(WMOfloatid, processed_bd_files, output_dir):
     nprof_nparam_records = []
     nprof_nlevel_records = []
 
+    grade_rank = {"A": 6, "B": 5, "C": 4, "D": 3, "E": 2, "F": 1}
+
     for fpath in processed_bd_files:
         try:
             ds = nc.Dataset(fpath, "r")
+            ds.set_auto_mask(False)
             cycle_num = int(fpath[-6:-3])
             prof_idx = cycle_num - 1
             nprof_list.append(prof_idx)
 
+            n_prof_in_file = ds.dimensions["N_PROF"].size
+
             c_date = dt.now()
             if "JULD" in ds.variables and ds.variables["JULD"][:].size > 0:
                 juld_val = ds.variables["JULD"][0]
-                if not np.ma.is_masked(juld_val):
+                if not is_missing_value(juld_val) and juld_val != 999999.0:
                     ref_date = dt(1950, 1, 1, tzinfo=timezone.utc)
                     c_date = ref_date + datetime.timedelta(days=float(juld_val))
             juld_list.append(c_date)
@@ -2322,95 +2765,90 @@ def generate_dmqc_status_plot(WMOfloatid, processed_bd_files, output_dir):
             pos_sys = "GPS"
             if "POSITIONING_SYSTEM" in ds.variables:
                 raw_sys = ds.variables["POSITIONING_SYSTEM"][0]
-                pos_sys = raw_sys.decode("utf-8") if isinstance(raw_sys, bytes) else str(raw_sys)
+                pos_sys = "".join([
+                    (c.decode("utf-8", errors="ignore") if isinstance(c, (bytes, np.bytes_)) else str(c))
+                    for c in np.ravel(raw_sys)
+                ]).strip() or "GPS"
             nprof_df_data["POSITIONING_SYSTEM"][prof_idx] = pos_sys
 
             pos_qc = "1"
             if "POSITION_QC" in ds.variables:
                 raw_qc = ds.variables["POSITION_QC"][0]
-                pos_qc = raw_qc.decode("utf-8") if isinstance(raw_qc, bytes) else str(raw_qc)
+                pos_qc = _decode_qc_char(np.ravel(raw_qc)[0]).strip() or "1"
             nprof_df_data["POSITION_QC"][prof_idx] = pos_qc
 
-            p_pres_idx = detect_parameter_profile(ds, "PRES")
-            pres_vals, _ = get_pres_and_qc_for_profile(ds, p_pres_idx)
-            for p_v in pres_vals:
-                if not is_missing_value(p_v):
-                    nprof_nlevel_records.append({"N_PROF": prof_idx, "PRES_ADJUSTED": p_v})
+            # Collect max depth across all N_PROF slices so deep BGC/CTD casts are captured
+            for iprof_d in range(n_prof_in_file):
+                pres_vals, _ = get_pres_and_qc_for_profile(ds, iprof_d)
+                for p_v in pres_vals:
+                    if not is_missing_value(p_v):
+                        nprof_nlevel_records.append({"N_PROF": prof_idx, "PRES_ADJUSTED": p_v})
 
             for p in candidate_params:
-                p_prof = detect_parameter_profile(ds, p)
-
-                var_exists = (
-                    p in ds.variables or f"{p}_ADJUSTED" in ds.variables or f"PROFILE_{p}_QC" in ds.variables
+                bases = _plot_get_candidate_var_bases(p)
+                var_exists = any(
+                    (b in ds.variables or f"{b}_ADJUSTED" in ds.variables or f"PROFILE_{b}_QC" in ds.variables)
+                    for b in bases
                 )
-                if not var_exists and p == "CHLA_FLUORESCENCE":
-                    var_exists = "FLUORESCENCE_CHLA" in ds.variables or "PROFILE_FLUORESCENCE_CHLA_QC" in ds.variables
-                elif not var_exists and p == "PH_IN_SITU_TOTAL":
-                    var_exists = "PH" in ds.variables or "PROFILE_PH_QC" in ds.variables
+                if not var_exists:
+                    continue
 
-                if var_exists:
-                    present_params.add(p)
+                present_params.add(p)
 
-                mode_val = get_param_data_mode(ds, p_prof, p)
+                fb = detected_ph_in_situ_total_profs if p == "PH_IN_SITU_TOTAL" else None
+                prof_candidates = _plot_get_profiles_for_param(ds, p, fallback_profs=fb)
+
+                mode_val = _plot_get_param_data_mode(ds, prof_candidates, p)
                 pdm_map[p][prof_idx] = mode_val
-                nprof_nparam_records.append({"N_PROF": prof_idx, "PARAMETER_DATA_MODE": mode_val})
+                if mode_val in VALID_DATA_MODES:
+                    nprof_nparam_records.append({"N_PROF": prof_idx, "PARAMETER_DATA_MODE": mode_val})
 
-                has_data = has_valid_measurements(ds, p, p_prof)
-                grade = " "
-
-                qc_var_names = [f"PROFILE_{p}_QC"]
-                if p == "CHLA_FLUORESCENCE":
-                    qc_var_names.append("PROFILE_FLUORESCENCE_CHLA_QC")
-                elif p == "PH_IN_SITU_TOTAL":
-                    qc_var_names.append("PROFILE_PH_QC")
-
-                for qvn in qc_var_names:
+                # 1. Read stored PROFILE_<PARAM>_QC across ALL candidate N_PROF slices
+                found_grades = []
+                for b in bases:
+                    qvn = f"PROFILE_{b}_QC"
                     if qvn in ds.variables:
-                        raw_val = ds.variables[qvn][:]
-                        if hasattr(raw_val, "filled"):
-                            raw_val = raw_val.filled(b" ")
+                        raw_qvar = ds.variables[qvn][:]
+                        for iprof_c in prof_candidates:
+                            if iprof_c < len(raw_qvar):
+                                item = raw_qvar[iprof_c]
+                                item_str = "".join([
+                                    (c.decode("utf-8", errors="ignore") if isinstance(c, (bytes, np.bytes_)) else str(c))
+                                    for c in np.ravel(item)
+                                ]).strip()
+                                if item_str in grade_rank:
+                                    found_grades.append(item_str)
 
-                        target_indices = [p_prof, 0] if p_prof < len(raw_val) else [0]
-                        for idx_cand in target_indices:
-                            if idx_cand < len(raw_val):
-                                item = raw_val[idx_cand]
-                                while isinstance(item, (np.ndarray, list)) and len(item) > 0:
-                                    item = item[0]
-                                item_str = item.decode("utf-8", errors="ignore").strip() if isinstance(item, (bytes, np.bytes_)) else str(item).strip()
-                                if item_str in ["A", "B", "C", "D", "E", "F"]:
-                                    grade = item_str
-                                    break
-                    if grade != " ":
-                        break
+                # 2. Fallback: compute grade directly from level-by-level <PARAM>_ADJUSTED_QC or <PARAM>_QC
+                if not found_grades:
+                    for iprof_c in prof_candidates:
+                        has_data = _plot_has_valid_measurements(ds, p, iprof_c)
+                        for b in bases:
+                            adj_qc_name = f"{b}_ADJUSTED_QC"
+                            raw_qc_name = "PRES_QC" if b == "PRES" else f"{b}_QC"
 
-                if grade == " ":
-                    adj_qc_name = f"{p}_ADJUSTED_QC"
-                    raw_qc_name = "PRES_QC" if p == "PRES" else f"{p}_QC"
-                    target_qc = raw_qc_name
+                            target_qc = None
+                            if mode_val in ["D", "A"] and adj_qc_name in ds.variables:
+                                adj_q_slice = ds.variables[adj_qc_name][iprof_c, :] if ds.variables[adj_qc_name].ndim > 1 else ds.variables[adj_qc_name][:]
+                                flags = [_decode_qc_char(q).strip() for q in np.ravel(adj_q_slice)]
+                                if any(q in VALID_QC_CHARS and q != "9" for q in flags):
+                                    target_qc = adj_qc_name
 
-                    if mode_val in ["D", "A"] and adj_qc_name in ds.variables:
-                        adj_q_slice = ds.variables[adj_qc_name][p_prof, :] if ds.variables[adj_qc_name].ndim > 1 else ds.variables[adj_qc_name][:]
-                        flags = [q.decode("utf-8", errors="ignore").strip() if isinstance(q, (bytes, np.bytes_)) else str(q).strip() for q in np.ravel(adj_q_slice)]
-                        if any(q in ["1", "2", "3", "4", "5", "8"] for q in flags):
-                            target_qc = adj_qc_name
+                            if target_qc is None and raw_qc_name in ds.variables:
+                                target_qc = raw_qc_name
 
-                    if target_qc in ds.variables:
-                        qc_slice = ds.variables[target_qc][p_prof, :] if ds.variables[target_qc].ndim > 1 else ds.variables[target_qc][:]
-                        grade = get_profile_qc_grade(qc_slice, parameter_present=has_data)
+                            if target_qc and target_qc in ds.variables:
+                                qc_slice = ds.variables[target_qc][iprof_c, :] if ds.variables[target_qc].ndim > 1 else ds.variables[target_qc][:]
+                                g = get_profile_qc_grade(qc_slice, parameter_present=has_data)
+                                if g in grade_rank:
+                                    found_grades.append(g)
+
+                grade = max(found_grades, key=lambda g: grade_rank[g]) if found_grades else " "
 
                 qc_col_key = f"PROFILE_{p}_QC"
-                if qc_col_key not in nprof_df_data:
-                    nprof_df_data[qc_col_key] = {}
-                nprof_df_data[qc_col_key][prof_idx] = grade
-
+                nprof_df_data.setdefault(qc_col_key, {})[prof_idx] = grade
                 if p == "CHLA_FLUORESCENCE":
-                    if "PROFILE_FLUORESCENCE_CHLA_QC" not in nprof_df_data:
-                        nprof_df_data["PROFILE_FLUORESCENCE_CHLA_QC"] = {}
-                    nprof_df_data["PROFILE_FLUORESCENCE_CHLA_QC"][prof_idx] = grade
-                elif p == "PH_IN_SITU_TOTAL":
-                    if "PROFILE_PH_QC" not in nprof_df_data:
-                        nprof_df_data["PROFILE_PH_QC"] = {}
-                    nprof_df_data["PROFILE_PH_QC"][prof_idx] = grade
+                    nprof_df_data.setdefault("PROFILE_FLUORESCENCE_CHLA_QC", {})[prof_idx] = grade
 
             ds.close()
         except Exception:
@@ -2621,7 +3059,7 @@ def generate_section_qc_plot(
     plt.close()
 
 
-def extract_bd_parameter_dataframe(processed_bd_files, param_name, adj_param_name=None):
+def extract_bd_parameter_dataframe(processed_bd_files, param_name, adj_param_name=None, fallback_profs=None):
     records = []
 
     for fpath in processed_bd_files:
@@ -2630,9 +3068,9 @@ def extract_bd_parameter_dataframe(processed_bd_files, param_name, adj_param_nam
             ds.set_auto_mask(False)
             cycle_num = int(fpath[-6:-3])
 
-            matching_profs = get_profiles_for_parameter(ds, param_name)
+            matching_profs = get_profiles_for_parameter(ds, param_name, fallback_profs=fallback_profs)
             if not matching_profs:
-                matching_profs = [detect_parameter_profile(ds, param_name)]
+                matching_profs = [detect_parameter_profile(ds, param_name, fallback_profs=fallback_profs)]
 
             raw_v_name = param_name
             adj_v_name = adj_param_name if adj_param_name else f"{param_name}_ADJUSTED"
@@ -2699,20 +3137,20 @@ def extract_bd_parameter_dataframe(processed_bd_files, param_name, adj_param_nam
     return pd.DataFrame(records)
 
 
-def generate_all_qc_summary_plots(processed_bd_files, WMOfloatid, output_root):
+def generate_all_qc_summary_plots(processed_bd_files, WMOfloatid, output_root, detected_ph_in_situ_total_profs=None):
     if not processed_bd_files:
         return
 
     os.makedirs(output_root, exist_ok=True)
 
     tasks = [
-        ("NITRATE", "viridis", r"Nitrate ($\mu$mol/kg)"),
-        ("PH_IN_SITU_TOTAL", "magma", "pH (In-Situ Total Scale)"),
+        ("NITRATE", "viridis", r"Nitrate ($\mu$mol/kg)", None),
+        ("PH_IN_SITU_TOTAL", "magma", "PH_IN_SITU_TOTAL (In-Situ Total Scale)", detected_ph_in_situ_total_profs),
     ]
 
-    for param_base, palette, unit in tasks:
+    for param_base, palette, unit, fb_profs in tasks:
         try:
-            df_param = extract_bd_parameter_dataframe(processed_bd_files, param_base)
+            df_param = extract_bd_parameter_dataframe(processed_bd_files, param_base, fallback_profs=fb_profs)
             if df_param.empty:
                 continue
 
@@ -2753,7 +3191,7 @@ print(f"Master plots & CSV output directory created at: {OUTPUT_PLOTS_CSV_DIR}")
 
 for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
     main_float_dir = f"/data/a1/ARGO_DELAY/DMQC_BGC/data/{WMOfloatid}/"
-    nit_ph_dmqc_csv_path = (
+    nit_ph_in_situ_total_dmqc_csv_path = (
         f"/data/a1/ARGO_DELAY/DMQC_BGC/data/csv/NITRATE_PH_{WMOfloatid}.csv"
     )
 
@@ -2761,16 +3199,16 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
     today_str = dt.now().strftime("%Y-%m-%d")
     final_out_dir = os.path.join(output_lut_dir, today_str)
 
-    if not os.path.exists(nit_ph_dmqc_csv_path):
-        print(f"[{WMOfloatid}] Skipping: CSV not found at {nit_ph_dmqc_csv_path}")
+    if not os.path.exists(nit_ph_in_situ_total_dmqc_csv_path):
+        print(f"[{WMOfloatid}] Skipping: CSV not found at {nit_ph_in_situ_total_dmqc_csv_path}")
         continue
 
     os.makedirs(main_float_dir, exist_ok=True)
     os.makedirs(output_lut_dir, exist_ok=True)
     os.makedirs(final_out_dir, exist_ok=True)
 
-    df_bio = pd.read_csv(nit_ph_dmqc_csv_path, low_memory=False)
-    df_bio = standardize_csv_headers(df_bio, csv_path=nit_ph_dmqc_csv_path)
+    df_bio = pd.read_csv(nit_ph_in_situ_total_dmqc_csv_path, low_memory=False)
+    df_bio = standardize_csv_headers(df_bio, csv_path=nit_ph_in_situ_total_dmqc_csv_path)
     df_bio["CYCLE_NUMBER"] = pd.to_numeric(df_bio["CYCLE_NUMBER"], errors="coerce")
 
     all_bd_files = sorted(
@@ -2789,6 +3227,10 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
         continue
 
     sorted_b_files = organize_b_files(all_bd_files, all_br_files)
+
+    # Step 0: Detect which N_PROF slice(s) PH_IN_SITU_TOTAL_ADJUSTED sits in for this float
+    float_ph_in_situ_total_nprofs = detect_float_ph_in_situ_total_nprof(sorted_b_files, WMOfloatid)
+
     new_bd_files = []
 
     for bgc_filename in sorted_b_files:
@@ -2802,52 +3244,68 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
             ds = nc.Dataset(w_bgc_filename, "r+")
 
             profs_nit = get_profiles_for_parameter(ds, "NITRATE")
-            profs_ph = get_profiles_for_parameter(ds, "PH_IN_SITU_TOTAL")
+            profs_ph_in_situ_total = get_profiles_for_parameter(
+                ds, "PH_IN_SITU_TOTAL", fallback_profs=float_ph_in_situ_total_nprofs
+            )
+            managed_profs = set(profs_nit) | set(profs_ph_in_situ_total)
 
             cycle_df = df_bio.loc[df_bio["CYCLE_NUMBER"] == idx_profile]
 
-            # 1. Set PARAMETER_DATA_MODE and DATA_MODE to 'D' for NITRATE and PH_IN_SITU_TOTAL across all N_PROF
+            # 1. Set PARAMETER_DATA_MODE and DATA_MODE to 'D' ONLY for NITRATE and PH_IN_SITU_TOTAL
             write_parameter_data_modes(
                 ds,
                 WMOfloatid=WMOfloatid,
                 cycle_num=idx_profile,
                 cycle_df=cycle_df,
+                detected_ph_in_situ_total_profs=float_ph_in_situ_total_nprofs,
             )
 
-            # 2. Populate NITRATE_ADJUSTED, PH_IN_SITU_TOTAL_ADJUSTED, QC flags, and SCIENTIFIC_CALIB_* metadata
-            write_scientific_calib_nitrate_ph(ds, WMOfloatid, idx_profile, df_bio)
+            # 2. Populate NITRATE_ADJUSTED, PH_IN_SITU_TOTAL_ADJUSTED, and SCIENTIFIC_CALIB_* metadata
+            write_scientific_calib_nitrate_ph_in_situ_total(
+                ds,
+                WMOfloatid,
+                idx_profile,
+                df_bio,
+                detected_ph_in_situ_total_profs=float_ph_in_situ_total_nprofs,
+            )
             write_NITRATE_from_csv(ds, WMOfloatid, idx_profile, df_bio)
-            write_PH_from_csv(ds, WMOfloatid, idx_profile, df_bio)
+            write_PH_IN_SITU_TOTAL_from_csv(
+                ds,
+                WMOfloatid,
+                idx_profile,
+                df_bio,
+                detected_ph_in_situ_total_profs=float_ph_in_situ_total_nprofs,
+            )
 
-            # 3. Revert unpopulated 'D' parameters back to 'R'
+            # 3. Revert unpopulated 'D' NITRATE/PH_IN_SITU_TOTAL parameters back to 'R'
             enforce_empty_adjusted_modes_to_realtime(ds)
 
-            # 4. Enforce strict per-parameter alignment between <PARAM>/<PARAM>_QC and <PARAM>_ADJUSTED/<PARAM>_ADJUSTED_QC
+            # 4. Enforce strict per-parameter alignment ONLY on NITRATE and PH_IN_SITU_TOTAL
             standardize_missing_data_and_qc(ds)
 
-            # 5. Guarantee strict GDAC consistency between DATA_MODE and PARAMETER_DATA_MODE (never 'D'/'R')
+            # 5. Align DATA_MODE and PARAMETER_DATA_MODE
             sync_data_mode_with_parameter_modes(ds, WMOfloatid=WMOfloatid)
 
-            # 6. Update PROFILE_<PARAM>_QC independently for each N_PROF
+            # 6. Update PROFILE_NITRATE_QC and PROFILE_PH_IN_SITU_TOTAL_QC independently for each N_PROF
             update_profile_qc_grades(ds, WMOfloatid=WMOfloatid)
 
-            # 7. Metadata and attributes
+            # 7. Metadata and attributes (strictly for NITRATE / PH_IN_SITU_TOTAL profiles)
             dm_after = ds.variables["DATA_MODE"][:]
             dm_after_arr = dm_after.filled(b" ") if hasattr(dm_after, "filled") else dm_after
             modes_after = [_decode_qc_char(m).strip() for m in np.ravel(dm_after_arr)]
-            prof_is_d = [m == "D" for m in modes_after]
 
             write_history_metadata(
                 ds,
                 profs_nit,
-                profs_ph,
+                profs_ph_in_situ_total,
                 WMOfloatid=WMOfloatid,
             )
-            for i, is_d in enumerate(prof_is_d):
-                if is_d:
-                    ds.variables["DATA_STATE_INDICATOR"][i, :] = nc.stringtochar(
-                        np.array("2C  ", dtype="S4")
-                    )
+            if "DATA_STATE_INDICATOR" in ds.variables:
+                for i in managed_profs:
+                    if i < len(modes_after) and modes_after[i] == "D":
+                        ds.variables["DATA_STATE_INDICATOR"][i, :] = nc.stringtochar(
+                            np.array("2C  ", dtype="S4")
+                        )
 
             add_missing_valid_range_attributes(ds)
             remove_forbidden_attributes(ds)
@@ -2864,7 +3322,7 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
             if "ds" in locals() and ds.isopen():
                 ds.close()
 
-    # Step 8: Always finalize output NetCDF files as BD*.nc
+    # Step 8: Finalize output NetCDF files as BD*.nc
     final_processed_files = []
     for w_file in new_bd_files:
         path, name = os.path.split(w_file)
@@ -2876,38 +3334,42 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
 
     print(f"[{WMOfloatid}] Wrote {len(final_processed_files)} BD files to {final_out_dir}")
 
-    # Verify PH_IN_SITU_TOTAL_ADJUSTED in finalized BD files on disk per detected N_PROF
-    ph_populated_cycles = 0
-    total_ph_valid_pts = 0
-    detected_ph_nprofs = set()
+    # Verify PH_IN_SITU_TOTAL_ADJUSTED in finalized BD files on disk in the float's detected N_PROF
+    ph_in_situ_total_populated_cycles = 0
+    total_ph_in_situ_total_valid_pts = 0
+    verified_ph_in_situ_total_nprofs = set()
 
     for fpath in final_processed_files:
         with nc.Dataset(fpath, "r") as ds_chk:
             ds_chk.set_auto_mask(False)
             if "PH_IN_SITU_TOTAL_ADJUSTED" in ds_chk.variables:
-                ph_profs = get_profiles_for_parameter(ds_chk, "PH_IN_SITU_TOTAL")
-                detected_ph_nprofs.update(ph_profs)
+                ph_in_situ_total_profs = get_profiles_for_parameter(
+                    ds_chk, "PH_IN_SITU_TOTAL", fallback_profs=float_ph_in_situ_total_nprofs
+                )
+                verified_ph_in_situ_total_nprofs.update(ph_in_situ_total_profs)
                 cycle_has_valid = False
 
-                for iprof in ph_profs:
-                    ph_adj_data = np.array(ds_chk.variables["PH_IN_SITU_TOTAL_ADJUSTED"][iprof, :], dtype="float32")
-                    valid_pts = ph_adj_data[
-                        (~np.isnan(ph_adj_data))
-                        & (ph_adj_data != MISSING_VAL)
-                        & (ph_adj_data != 99999.0)
-                        & (ph_adj_data != -99999.0)
+                for iprof in ph_in_situ_total_profs:
+                    ph_in_situ_total_adj_data = np.array(
+                        ds_chk.variables["PH_IN_SITU_TOTAL_ADJUSTED"][iprof, :], dtype="float32"
+                    )
+                    valid_pts = ph_in_situ_total_adj_data[
+                        (~np.isnan(ph_in_situ_total_adj_data))
+                        & (ph_in_situ_total_adj_data != MISSING_VAL)
+                        & (ph_in_situ_total_adj_data != 99999.0)
+                        & (ph_in_situ_total_adj_data != -99999.0)
                     ]
                     if len(valid_pts) > 0:
                         cycle_has_valid = True
-                        total_ph_valid_pts += len(valid_pts)
+                        total_ph_in_situ_total_valid_pts += len(valid_pts)
 
                 if cycle_has_valid:
-                    ph_populated_cycles += 1
+                    ph_in_situ_total_populated_cycles += 1
 
     print(
-        f"[{WMOfloatid}] VERIFICATION: PH_IN_SITU_TOTAL located in N_PROF={sorted(detected_ph_nprofs)} | "
-        f"PH_IN_SITU_TOTAL_ADJUSTED populated in {ph_populated_cycles}/{len(final_processed_files)} BD files "
-        f"({total_ph_valid_pts} total valid levels)."
+        f"[{WMOfloatid}] VERIFICATION: PH_IN_SITU_TOTAL_ADJUSTED detected in N_PROF={sorted(verified_ph_in_situ_total_nprofs)} | "
+        f"Populated in {ph_in_situ_total_populated_cycles}/{len(final_processed_files)} BD files "
+        f"({total_ph_in_situ_total_valid_pts} total valid levels)."
     )
 
     # --------------------------------------------------------------------------
@@ -2920,7 +3382,27 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
         df_missing_mismatches.to_csv(audit_csv, index=False)
 
     # --------------------------------------------------------------------------
+    # Step 8.6: Verify DOXY, CHLA, BBP700, & CHLA_FLUORESCENCE Are Untouched
+    # --------------------------------------------------------------------------
+    df_untouched_diffs = verify_untouched_bgc_variables(sorted_b_files, final_processed_files, WMOfloatid)
+
+    if not df_untouched_diffs.empty:
+        untouched_audit_csv = os.path.join(OUTPUT_PLOTS_CSV_DIR, f"{WMOfloatid}_untouched_vars_diff_audit.csv")
+        df_untouched_diffs.to_csv(untouched_audit_csv, index=False)
+        print(f"[{WMOfloatid}] Saved untouched BGC diff report to {untouched_audit_csv}")
+
+    # --------------------------------------------------------------------------
     # Step 9: Verification Plotting (DMQC Status + R_mode / D_mode Section Summaries)
     # --------------------------------------------------------------------------
-    generate_dmqc_status_plot(WMOfloatid, final_processed_files, OUTPUT_PLOTS_CSV_DIR)
-    generate_all_qc_summary_plots(final_processed_files, WMOfloatid, OUTPUT_PLOTS_CSV_DIR)
+    generate_dmqc_status_plot(
+        WMOfloatid,
+        final_processed_files,
+        OUTPUT_PLOTS_CSV_DIR,
+        detected_ph_in_situ_total_profs=float_ph_in_situ_total_nprofs,
+    )
+    generate_all_qc_summary_plots(
+        final_processed_files,
+        WMOfloatid,
+        OUTPUT_PLOTS_CSV_DIR,
+        detected_ph_in_situ_total_profs=float_ph_in_situ_total_nprofs,
+    )
