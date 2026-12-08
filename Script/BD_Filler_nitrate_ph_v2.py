@@ -39,16 +39,16 @@ FLOAT_TYPES = {
     2904010: "aoml_apex",
     2904011: "aoml_apex",
     # 4903624 excluded from analysis
-    #4903625: "aoml_apex",
+    # 4903625: "aoml_apex",
     4903904: "aoml_navis",
     6999992: "aoml_navis",
-    #7902327: "aoml_navis",
-    #3902693: "aoml_apex",
-    #1902800: "aoml_apex",
+    # 7902327: "aoml_navis",
+    # 3902693: "aoml_apex",
+    # 1902800: "aoml_apex",
     7901009: "aoml_navis",
-    #4903910: "aoml_apex",
-    #4903911: "aoml_apex",
-    #5907206: "aoml_apex",
+    # 4903910: "aoml_apex",
+    # 4903911: "aoml_apex",
+    # 5907206: "aoml_apex",
 }
 
 WMO_FLOAT_IDS = list(FLOAT_TYPES.keys())
@@ -119,8 +119,37 @@ MISSING_VAL = 99999.0
 
 CSV_COL_MAP = {
     "NITRATE": ["NITRATE_FINAL", "NITRATE_ADJUSTED"],
-    "PH_IN_SITU_TOTAL": ["PH_FINAL", "PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED"],
+    "PH_IN_SITU_TOTAL": ["PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED", "PH_FINAL"],
 }
+
+CSV_HEADER_RENAME_MAP = {
+    "PH_FINAL": "PH_IN_SITU_TOTAL_FINAL",
+    "PH_FINAL_QC": "PH_IN_SITU_TOTAL_FINAL_QC",
+    "PH_FINAL_ERROR": "PH_IN_SITU_TOTAL_FINAL_ERROR",
+}
+
+
+def standardize_csv_headers(df_bio, csv_path=None):
+    """
+    Renames legacy PH_FINAL / PH_FINAL_QC headers to PH_IN_SITU_TOTAL_FINAL /
+    PH_IN_SITU_TOTAL_FINAL_QC for consistency with BGC-Argo NetCDF variable names.
+    If csv_path is provided and headers were renamed, updates the CSV file on disk.
+    """
+    df_bio.columns = [str(c).strip() for c in df_bio.columns]
+    rename_needed = {
+        old: new
+        for old, new in CSV_HEADER_RENAME_MAP.items()
+        if old in df_bio.columns and new not in df_bio.columns
+    }
+    if rename_needed:
+        df_bio = df_bio.rename(columns=rename_needed)
+        if csv_path and os.path.exists(csv_path):
+            try:
+                df_bio.to_csv(csv_path, index=False)
+                print(f"Standardized CSV headers in {csv_path}: {rename_needed}")
+            except OSError as exc:
+                print(f"Warning: Could not overwrite CSV headers in {csv_path}: {exc}")
+    return df_bio
 
 
 def is_missing_value(val):
@@ -218,10 +247,10 @@ def safe_rename(from_file, to_file):
 def compact_station_parameters_and_nparam(nc_path):
     """
     Fixes two Argo GDAC format checker warnings on BD files:
-    1. 'STATION_PARAMETERS[i,*]: Empty entries in list' -> left-aligns non-empty
+1. 'STATION_PARAMETERS[i,*]: Empty entries in list' -> left-aligns non-empty
        STATION_PARAMETERS[iprof, :] and re-indexes PARAMETER_DATA_MODE and
        SCIENTIFIC_CALIB_* along N_PARAM to match.
-    2. 'N_PARAM: Larger than necessary' -> shrinks the N_PARAM dimension to the
+2. 'N_PARAM: Larger than necessary' -> shrinks the N_PARAM dimension to the
        exact maximum number of used parameters across all N_PROF profiles.
     """
     ds = nc.Dataset(nc_path, "r")
@@ -366,11 +395,10 @@ def get_station_parameters_for_profile(ds, iprof):
 
 def get_profiles_for_parameter(ds, param_base):
     """
-    Returns ALL profile indices (N_PROF) where param_base is present in STATION_PARAMETERS.
+    Returns ALL profile indices (N_PROF) where param_base is located, checking:
+      1. STATION_PARAMETERS metadata across each N_PROF
+      2. Fallback: non-NaN / non-FillValue data presence across N_PROF slices
     """
-    if "STATION_PARAMETERS" not in ds.variables:
-        return []
-
     target_names = {param_base}
     if param_base in ["PH", "PH_IN_SITU_TOTAL"]:
         target_names = {"PH_IN_SITU_TOTAL", "PH"}
@@ -381,13 +409,45 @@ def get_profiles_for_parameter(ds, param_base):
 
     matching_profs = []
     n_prof = ds.dimensions["N_PROF"].size
-    for iprof in range(n_prof):
-        prof_params = get_station_parameters_for_profile(ds, iprof)
-        for p in prof_params:
-            if p in target_names or any(p.startswith(t) for t in target_names):
-                matching_profs.append(iprof)
-                break
-    return matching_profs
+
+    # Method 1: Check STATION_PARAMETERS metadata
+    if "STATION_PARAMETERS" in ds.variables:
+        for iprof in range(n_prof):
+            prof_params = get_station_parameters_for_profile(ds, iprof)
+            for p in prof_params:
+                if p in target_names or any(p.startswith(t) for t in target_names):
+                    matching_profs.append(iprof)
+                    break
+
+    # Method 2: Fallback check for non-NaN / non-FillValue data across N_PROF
+    if not matching_profs:
+        for tname in target_names:
+            for candidate_var in (tname, f"{tname}_ADJUSTED"):
+                if candidate_var in ds.variables:
+                    var = ds.variables[candidate_var]
+                    fill_v = getattr(var, "_FillValue", MISSING_VAL)
+                    if var.ndim > 1:
+                        for iprof in range(var.shape[0]):
+                            if iprof in matching_profs:
+                                continue
+                            sl = var[iprof, :]
+                            vals = sl.filled(np.nan) if hasattr(sl, "filled") else np.array(sl, dtype="float32")
+                            valid = (
+                                (~np.isnan(vals))
+                                & (vals != fill_v)
+                                & (vals != MISSING_VAL)
+                                & (vals != 99999.0)
+                                & (vals != -99999.0)
+                            )
+                            if valid.any():
+                                matching_profs.append(iprof)
+                    elif var.ndim == 1 and 0 not in matching_profs:
+                        vals = var[:].filled(np.nan) if hasattr(var[:], "filled") else np.array(var[:], dtype="float32")
+                        valid = (~np.isnan(vals)) & (vals != fill_v) & (vals != MISSING_VAL) & (vals != 99999.0)
+                        if valid.any():
+                            matching_profs.append(0)
+
+    return sorted(matching_profs)
 
 
 def get_profile_for_parameter(ds, param_base):
@@ -571,10 +631,10 @@ def write_parameter_data_modes(bgc_file, WMOfloatid=None, cycle_num=None, cycle_
 def enforce_empty_adjusted_modes_to_realtime(bgc_file):
     """
     Ensures PARAMETER_DATA_MODE and DATA_MODE align with _ADJUSTED / _ADJUSTED_QC:
-    - Keeps 'D'/'A' mode whenever _ADJUSTED has valid values OR _ADJUSTED_QC has valid flags
+- Keeps 'D'/'A' mode whenever _ADJUSTED has valid values OR _ADJUSTED_QC has valid flags
       ('1', '2', '3', '4', '5', '8' — including broken/uncalibrated cycles flagged '4').
-    - Reverts NITRATE / PH_IN_SITU_TOTAL to 'R' only when all levels are missing ('9' or ' ').
-    - Recomputes DATA_MODE[iprof] strictly from PARAMETER_DATA_MODE[iprof, :].
+- Reverts NITRATE / PH_IN_SITU_TOTAL to 'R' only when all levels are missing ('9' or ' ').
+- Recomputes DATA_MODE[iprof] strictly from PARAMETER_DATA_MODE[iprof, :].
     """
     if "STATION_PARAMETERS" not in bgc_file.variables or "PARAMETER_DATA_MODE" not in bgc_file.variables:
         return
@@ -653,10 +713,10 @@ def enforce_empty_adjusted_modes_to_realtime(bgc_file):
 def sync_data_mode_with_parameter_modes(bgc_file, WMOfloatid=None):
     """
     Guarantees strict GDAC consistency between DATA_MODE[iprof] and PARAMETER_DATA_MODE[iprof, :]:
-    1. If a BGC file has zero 'D' parameters in PARAMETER_DATA_MODE, promotes NITRATE or
+1. If a BGC file has zero 'D' parameters in PARAMETER_DATA_MODE, promotes NITRATE or
        PH_IN_SITU_TOTAL in PARAMETER_DATA_MODE[iprof, j] to 'D' and sets _ADJUSTED_QC = '4'
        wherever raw data exist ('9' where raw is missing, ' ' where blank padding).
-    2. Recomputes DATA_MODE[iprof] = max(PARAMETER_DATA_MODE[iprof, :]) across every profile so
+2. Recomputes DATA_MODE[iprof] = max(PARAMETER_DATA_MODE[iprof, :]) across every profile so
        DATA_MODE[i] / PARAMETER_DATA_MODE[i, :] can NEVER be 'D'/'R'.
     """
     if "STATION_PARAMETERS" not in bgc_file.variables or "PARAMETER_DATA_MODE" not in bgc_file.variables:
@@ -838,7 +898,7 @@ def match_csv_row_by_pres(cycle_df, nc_pres, val_csv_col=None):
     if cycle_df.empty or is_missing_value(nc_pres):
         return None
 
-    # Prefer rows where the target parameter column (e.g., PH_FINAL or NITRATE_FINAL) is not NaN/missing
+    # Prefer rows where the target parameter column (e.g., PH_IN_SITU_TOTAL_FINAL or NITRATE_FINAL) is not NaN/missing
     search_df = cycle_df
     if val_csv_col and val_csv_col in cycle_df.columns:
         param_vals = pd.to_numeric(cycle_df[val_csv_col], errors="coerce")
@@ -893,8 +953,8 @@ def _write_param_from_csv(
 ):
     """
     Core writer that populates <PARAM>_ADJUSTED, <PARAM>_ADJUSTED_QC, and <PARAM>_ADJUSTED_ERROR
-    from NITRATE_FINAL / PH_FINAL and NITRATE_FINAL_QC / PH_FINAL_QC in the input CSV across
-    all active levels of <PARAM>. Enforces Argo GDAC & BGC QC Manual rules.
+    from NITRATE_FINAL / PH_IN_SITU_TOTAL_FINAL and NITRATE_FINAL_QC / PH_IN_SITU_TOTAL_FINAL_QC
+    in the input CSV across all active levels of <PARAM>. Enforces Argo GDAC & BGC QC Manual rules.
     """
     if iprof is None or adj_var_name not in ds.variables:
         return 0
@@ -1039,8 +1099,12 @@ def write_scientific_calib_nitrate_ph(bgc_file, WMOfloatid, idx_profile, df_bio)
 
     # --- Evaluate pH calibration status ---
     is_broken_ph = is_broken_ph_sensor_float(WMOfloatid, idx_profile) or cycle_df.empty
-    if not is_broken_ph and "PH_FINAL_QC" in cycle_df.columns:
-        qcs_ph = pd.to_numeric(cycle_df["PH_FINAL_QC"], errors="coerce").dropna().astype(int)
+    ph_qc_col = next(
+        (c for c in ["PH_IN_SITU_TOTAL_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_QC", "PH_FINAL_QC"] if c in cycle_df.columns),
+        None,
+    )
+    if not is_broken_ph and ph_qc_col is not None:
+        qcs_ph = pd.to_numeric(cycle_df[ph_qc_col], errors="coerce").dropna().astype(int)
         if qcs_ph.empty or (qcs_ph.isin([4, 9])).all():
             is_broken_ph = True
 
@@ -1138,7 +1202,9 @@ def write_NITRATE_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
 
 def write_PH_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
     """
-    Populates PH_IN_SITU_TOTAL_ADJUSTED from PH_FINAL and PH_IN_SITU_TOTAL_ADJUSTED_QC from PH_FINAL_QC.
+    Populates PH_IN_SITU_TOTAL_ADJUSTED from PH_IN_SITU_TOTAL_FINAL and
+    PH_IN_SITU_TOTAL_ADJUSTED_QC from PH_IN_SITU_TOTAL_FINAL_QC in the exact
+    N_PROF index (or indices) where PH_IN_SITU_TOTAL resides.
     """
     if "PH_IN_SITU_TOTAL_ADJUSTED" not in bgc_file.variables:
         print(f"[{WMOfloatid}] Cycle {idx_profile:03d}: PH_IN_SITU_TOTAL_ADJUSTED not found in NetCDF variables.")
@@ -1148,25 +1214,29 @@ def write_PH_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
     cycle_df = df_bio.loc[df_bio["CYCLE_NUMBER"] == idx_profile]
 
     ph_csv_col = next(
-        (c for c in ["PH_FINAL", "PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED"] if c in df_bio.columns),
+        (c for c in ["PH_IN_SITU_TOTAL_FINAL", "PH_IN_SITU_TOTAL_ADJUSTED", "PH_FINAL"] if c in df_bio.columns),
         None,
     )
     ph_qc_csv_col = next(
-        (c for c in ["PH_FINAL_QC", "PH_IN_SITU_TOTAL_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_QC"] if c in df_bio.columns),
+        (c for c in ["PH_IN_SITU_TOTAL_FINAL_QC", "PH_IN_SITU_TOTAL_ADJUSTED_QC", "PH_FINAL_QC"] if c in df_bio.columns),
         None,
     )
     ph_err_csv_col = next(
-        (c for c in ["PH_IN_SITU_TOTAL_ADJUSTED_ERROR", "PH_FINAL_ERROR", "PH_ERROR"] if c in df_bio.columns),
+        (c for c in ["PH_IN_SITU_TOTAL_ADJUSTED_ERROR", "PH_IN_SITU_TOTAL_FINAL_ERROR", "PH_FINAL_ERROR", "PH_ERROR"] if c in df_bio.columns),
         None,
     )
 
     if ph_csv_col is None:
-        print(f"[{WMOfloatid}] Warning: No PH_FINAL column found in CSV. Columns: {list(df_bio.columns)}")
+        print(f"[{WMOfloatid}] Warning: No PH_IN_SITU_TOTAL_FINAL column found in CSV. Columns: {list(df_bio.columns)}")
         return
 
+    # Locate N_PROF via STATION_PARAMETERS + non-NaN data check
     profs_ph = get_profiles_for_parameter(bgc_file, "PH_IN_SITU_TOTAL")
     if not profs_ph:
-        print(f"[{WMOfloatid}] Cycle {idx_profile:03d}: No N_PROF profile found for PH_IN_SITU_TOTAL.")
+        print(
+            f"[{WMOfloatid}] Cycle {idx_profile:03d}: PH_IN_SITU_TOTAL not found in any N_PROF "
+            f"(neither STATION_PARAMETERS nor valid data)."
+        )
         return
 
     for prof_ph in profs_ph:
@@ -1193,14 +1263,14 @@ def write_PH_from_csv(bgc_file, WMOfloatid, idx_profile, df_bio):
             fallback_to_raw=False,
         )
 
-        # Verify new PH_IN_SITU_TOTAL_ADJUSTED values after replacing with PH_FINAL
+        # Verify new PH_IN_SITU_TOTAL_ADJUSTED values after replacing with PH_IN_SITU_TOTAL_FINAL
         new_arr = np.array(bgc_file.variables["PH_IN_SITU_TOTAL_ADJUSTED"][prof_ph, :], dtype="float32")
         new_valid = new_arr[(~np.isnan(new_arr)) & (new_arr != MISSING_VAL) & (new_arr != 99999.0) & (new_arr != -99999.0)]
 
         old_range = f"{old_valid.min():.4f}..{old_valid.max():.4f} (n={len(old_valid)})" if len(old_valid) > 0 else "empty (n=0)"
         new_range = f"{new_valid.min():.4f}..{new_valid.max():.4f} (n={len(new_valid)})" if len(new_valid) > 0 else "empty (n=0)"
         print(
-            f"[{WMOfloatid}] Cycle {idx_profile:03d} (N_PROF={prof_ph}): Replaced PH_IN_SITU_TOTAL_ADJUSTED "
+            f"[{WMOfloatid}] Cycle {idx_profile:03d} (N_PROF={prof_ph}): Updated PH_IN_SITU_TOTAL_ADJUSTED "
             f"[{old_range}] -> from CSV '{ph_csv_col}' [{new_range}] | broken={is_broken}"
         )
 
@@ -2700,7 +2770,7 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
     os.makedirs(final_out_dir, exist_ok=True)
 
     df_bio = pd.read_csv(nit_ph_dmqc_csv_path, low_memory=False)
-    df_bio.columns = [str(c).strip() for c in df_bio.columns]
+    df_bio = standardize_csv_headers(df_bio, csv_path=nit_ph_dmqc_csv_path)
     df_bio["CYCLE_NUMBER"] = pd.to_numeric(df_bio["CYCLE_NUMBER"], errors="coerce")
 
     all_bd_files = sorted(
@@ -2806,20 +2876,38 @@ for idx_f, WMOfloatid in enumerate(WMO_FLOAT_IDS, start=1):
 
     print(f"[{WMOfloatid}] Wrote {len(final_processed_files)} BD files to {final_out_dir}")
 
-    # Verify PH_IN_SITU_TOTAL_ADJUSTED in finalized BD files on disk
+    # Verify PH_IN_SITU_TOTAL_ADJUSTED in finalized BD files on disk per detected N_PROF
     ph_populated_cycles = 0
     total_ph_valid_pts = 0
+    detected_ph_nprofs = set()
+
     for fpath in final_processed_files:
         with nc.Dataset(fpath, "r") as ds_chk:
+            ds_chk.set_auto_mask(False)
             if "PH_IN_SITU_TOTAL_ADJUSTED" in ds_chk.variables:
-                ph_adj_data = np.array(ds_chk.variables["PH_IN_SITU_TOTAL_ADJUSTED"][:], dtype="float32")
-                valid_pts = ph_adj_data[(~np.isnan(ph_adj_data)) & (ph_adj_data != MISSING_VAL) & (ph_adj_data != 99999.0) & (ph_adj_data != -99999.0)]
-                if len(valid_pts) > 0:
+                ph_profs = get_profiles_for_parameter(ds_chk, "PH_IN_SITU_TOTAL")
+                detected_ph_nprofs.update(ph_profs)
+                cycle_has_valid = False
+
+                for iprof in ph_profs:
+                    ph_adj_data = np.array(ds_chk.variables["PH_IN_SITU_TOTAL_ADJUSTED"][iprof, :], dtype="float32")
+                    valid_pts = ph_adj_data[
+                        (~np.isnan(ph_adj_data))
+                        & (ph_adj_data != MISSING_VAL)
+                        & (ph_adj_data != 99999.0)
+                        & (ph_adj_data != -99999.0)
+                    ]
+                    if len(valid_pts) > 0:
+                        cycle_has_valid = True
+                        total_ph_valid_pts += len(valid_pts)
+
+                if cycle_has_valid:
                     ph_populated_cycles += 1
-                    total_ph_valid_pts += len(valid_pts)
+
     print(
-        f"[{WMOfloatid}] VERIFICATION: PH_IN_SITU_TOTAL_ADJUSTED populated in "
-        f"{ph_populated_cycles}/{len(final_processed_files)} BD files ({total_ph_valid_pts} total valid levels)."
+        f"[{WMOfloatid}] VERIFICATION: PH_IN_SITU_TOTAL located in N_PROF={sorted(detected_ph_nprofs)} | "
+        f"PH_IN_SITU_TOTAL_ADJUSTED populated in {ph_populated_cycles}/{len(final_processed_files)} BD files "
+        f"({total_ph_valid_pts} total valid levels)."
     )
 
     # --------------------------------------------------------------------------
